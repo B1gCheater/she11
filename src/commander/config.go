@@ -7,6 +7,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"she11/src/shared/configpath"
+	"she11/src/shared/transport"
 )
 
 // ServerConf is one server entry in she11_commander.toml.
@@ -19,10 +20,11 @@ type ServerConf struct {
 // Config mirrors demo/05_she11_commander.toml.
 type Config struct {
 	General struct {
-		ShellType string `toml:"shell_type"`
-		Transport string `toml:"transport"`
-		Timeout   int    `toml:"timeout"`
-		JSON      bool   `toml:"json"`
+		ShellType  string `toml:"shell_type"`
+		Transport  string `toml:"transport"`
+		IPProtocol string `toml:"ip_protocol"`
+		Timeout    int    `toml:"timeout"`
+		JSON       bool   `toml:"json"`
 	} `toml:"general"`
 	Servers []ServerConf `toml:"server"`
 	MCP     struct {
@@ -40,12 +42,23 @@ func (c *Config) Defaults() {
 	if c.General.Transport == "" {
 		c.General.Transport = "auto"
 	}
+	if c.General.IPProtocol == "" {
+		c.General.IPProtocol = string(transport.IPProtocolAuto)
+	}
 	if c.General.Timeout == 0 {
 		c.General.Timeout = 10
 	}
 	if c.MCP.Listen == "" {
 		c.MCP.Listen = "127.0.0.1:8899"
 	}
+}
+
+// Validate rejects values that would fail only after a relay is contacted.
+func (c *Config) Validate() error {
+	if _, err := transport.ParseIPProtocol(c.General.IPProtocol); err != nil {
+		return err
+	}
+	return nil
 }
 
 // LoadTOML reads the commander config.
@@ -55,6 +68,9 @@ func LoadTOML(path string) (*Config, error) {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	c.Defaults()
+	if err := c.Validate(); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
 	return &c, nil
 }
 

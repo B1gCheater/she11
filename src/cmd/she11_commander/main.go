@@ -26,6 +26,8 @@ config:
 global options:
   -j, --json                 machine-readable output
   --timeout SEC              operation timeout (default: 10)
+  --ip-protocol MODE         relay address family: auto|ipv4|ipv6|
+                             prefer-ipv4|prefer-ipv6 (default: config/auto)
   -h, --help
 
 commands:
@@ -54,6 +56,7 @@ func main() {
 		configPath string
 		jsonOut    bool
 		timeoutSec int
+		ipProtocol string
 		help       bool
 
 		checkServer bool
@@ -76,6 +79,7 @@ func main() {
 	fs.BoolVar(&jsonOut, "j", false, "")
 	fs.BoolVar(&jsonOut, "json", false, "")
 	fs.IntVar(&timeoutSec, "timeout", 0, "")
+	fs.StringVar(&ipProtocol, "ip-protocol", "", "")
 	fs.BoolVar(&help, "h", false, "")
 	fs.BoolVar(&help, "help", false, "")
 
@@ -157,6 +161,9 @@ func main() {
 	}
 	if timeoutSec > 0 {
 		cfg.General.Timeout = timeoutSec
+	}
+	if ipProtocol != "" {
+		cfg.General.IPProtocol = ipProtocol
 	}
 	cfg.Defaults()
 

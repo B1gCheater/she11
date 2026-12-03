@@ -28,6 +28,9 @@ type Commander struct {
 // New builds the commander.
 func New(cfg Config) (*Commander, error) {
 	cfg.Defaults()
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
 	tcfg, err := transport.BuildPinnedClientTLS(gen.Config.ServerCertPEM)
 	if err != nil {
 		return nil, err
@@ -87,11 +90,29 @@ func (c *Commander) controlRequest(lc *liveConn, request string, payload interfa
 }
 
 // dialAuth connects to a server, does HELLO+AUTH. protoKind: "udp"|"tcp"|"auto".
+//
+// One deadline bounds the whole attempt: name resolution, every transport,
+// every address-family group, and the application handshake. Without it,
+// transport=auto plus prefer-* could multiply the configured timeout.
 func (c *Commander) dialAuth(addr, password, protoKind string) (*liveConn, error) {
+	protocol, err := transport.ParseIPProtocol(c.cfg.General.IPProtocol)
+	if err != nil {
+		return nil, err
+	}
 	protos := []string{protoKind}
 	if protoKind == "auto" {
 		protos = []string{"udp", "tcp"}
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
+	defer cancel()
+
+	// The family plan is transport-independent: the same candidates are used
+	// for QUIC and TLS/TCP, and transport preference remains the outer loop.
+	groups, err := transport.DialGroups(ctx, addr, protocol)
+	if err != nil {
+		return nil, err
+	}
+
 	var lastErr error
 	for _, p := range protos {
 		dialer, err := transport.NewDialer(p, c.tlsCfg)
@@ -99,83 +120,187 @@ func (c *Commander) dialAuth(addr, password, protoKind string) (*liveConn, error
 			lastErr = err
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
-		conn, err := dialer.Dial(ctx, addr)
-		cancel()
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		// OpenStream and the application handshake must also be bounded after
-		// the transport dial's context has been released.
-		stopHandshake := boundControl(&liveConn{conn: conn}, c.timeout)
-		st, err := conn.OpenStream()
-		if err != nil {
-			stopHandshake()
-			conn.CloseWithError(0, "x")
-			lastErr = err
-			continue
-		}
-		ctl := frame.NewControl(st)
-		if err := ctl.Send(proto.THello, proto.Hello{Role: "commander"}); err != nil {
-			stopHandshake()
-			conn.CloseWithError(0, "x")
-			lastErr = err
-			continue
-		}
-		env, err := ctl.Recv()
-		if err != nil || env.Type != proto.THelloAck {
-			stopHandshake()
-			conn.CloseWithError(0, "x")
-			if err != nil {
-				lastErr = fmt.Errorf("server handshake failed: %w", err)
-			} else {
-				lastErr = fmt.Errorf("expected hello_ack, got %s", env.Type)
+		for _, group := range groups {
+			if ctx.Err() != nil {
+				lastErr = ctx.Err()
+				break
 			}
-			continue
-		}
-		ack, err := proto.Decode[proto.HelloAck](env)
-		if err != nil {
-			stopHandshake()
-			conn.CloseWithError(0, "x")
-			lastErr = fmt.Errorf("invalid hello_ack: %w", err)
-			continue
-		}
-		if err := ctl.Send(proto.TAuth, proto.Auth{Password: password}); err != nil {
-			stopHandshake()
-			conn.CloseWithError(0, "x")
-			lastErr = err
-			continue
-		}
-		env, err = ctl.Recv()
-		if err != nil || env.Type != proto.TAuthResult {
-			stopHandshake()
-			conn.CloseWithError(0, "x")
+			lc, fatal, err := c.dialGroup(ctx, dialer, group, password)
 			if err != nil {
-				lastErr = fmt.Errorf("auth handshake failed: %w", err)
-			} else {
-				lastErr = fmt.Errorf("expected auth_result, got %s", env.Type)
+				lastErr = err
+				if fatal {
+					return nil, err
+				}
+				continue
 			}
-			continue
+			return lc, nil
 		}
-		ar, err := proto.Decode[proto.AuthResult](env)
-		stopHandshake()
-		if err != nil {
-			conn.CloseWithError(0, "x")
-			lastErr = fmt.Errorf("invalid auth_result: %w", err)
-			continue
-		}
-		if !ar.OK {
-			conn.CloseWithError(0, "x")
-			return nil, fmt.Errorf("auth failed: %s", ar.Reason)
-		}
-		features := make(map[string]bool, len(ack.Features))
-		for _, f := range ack.Features {
-			features[f] = true
-		}
-		return &liveConn{conn: conn, ctl: ctl, ctlStream: st, name: ack.ServerName, features: features}, nil
+	}
+	if lastErr == nil {
+		lastErr = ctx.Err()
 	}
 	return nil, lastErr
+}
+
+// dialGroup races the addresses inside one family group. Groups themselves are
+// tried in preference order by dialAuth. The result channel is unbuffered, so
+// a losing candidate that completed authentication is closed by its sender
+// after cancellation instead of being leaked.
+func (c *Commander) dialGroup(ctx context.Context, dialer transport.Dialer, addrs []string, password string) (*liveConn, bool, error) {
+	if len(addrs) == 0 {
+		return nil, false, fmt.Errorf("no dial candidates")
+	}
+	if len(addrs) == 1 {
+		return c.dialCandidate(ctx, dialer, addrs[0], password)
+	}
+
+	gctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type result struct {
+		lc    *liveConn
+		fatal bool
+		err   error
+	}
+	ch := make(chan result)
+	for _, addr := range addrs {
+		go func(addr string) {
+			lc, fatal, err := c.dialCandidate(gctx, dialer, addr, password)
+			select {
+			case ch <- result{lc: lc, fatal: fatal, err: err}:
+			case <-gctx.Done():
+				if lc != nil {
+					_ = lc.conn.CloseWithError(0, "unused dial candidate")
+				}
+			}
+		}(addr)
+	}
+
+	var lastErr error
+	for range addrs {
+		select {
+		case r := <-ch:
+			if r.err == nil && r.lc != nil {
+				cancel()
+				return r.lc, false, nil
+			}
+			if r.fatal {
+				cancel()
+				return nil, true, r.err
+			}
+			lastErr = r.err
+		case <-gctx.Done():
+			if lastErr == nil {
+				lastErr = gctx.Err()
+			}
+			return nil, false, lastErr
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("all dial candidates failed for %s", addrs[0])
+	}
+	return nil, false, lastErr
+}
+
+// dialCandidate dials one address and completes HELLO+AUTH. fatal is true only
+// when the relay answered and rejected authentication: another family or
+// transport cannot fix a bad password, so dialAuth stops immediately.
+func (c *Commander) dialCandidate(ctx context.Context, dialer transport.Dialer, addr, password string) (*liveConn, bool, error) {
+	conn, err := dialer.Dial(ctx, addr)
+	if err != nil {
+		return nil, false, err
+	}
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.CloseWithError(0, "dial canceled")
+	})
+	defer stop()
+
+	timeout := c.remaining(ctx)
+	if timeout <= 0 {
+		_ = conn.CloseWithError(0, "dial deadline exceeded")
+		return nil, false, context.DeadlineExceeded
+	}
+	timer := time.AfterFunc(timeout, func() {
+		_ = conn.CloseWithError(0, "handshake timeout")
+	})
+	defer timer.Stop()
+
+	st, err := conn.OpenStream()
+	if err != nil {
+		_ = conn.CloseWithError(0, "open control stream")
+		return nil, false, err
+	}
+	if ds, ok := st.(interface{ SetDeadline(time.Time) error }); ok {
+		_ = ds.SetDeadline(time.Now().Add(timeout))
+	}
+	lc, fatal, err := c.authConn(conn, st, password)
+	if err != nil {
+		_ = conn.CloseWithError(0, "handshake failed")
+		return nil, fatal, err
+	}
+	if !timer.Stop() {
+		_ = conn.CloseWithError(0, "handshake timeout")
+		return nil, false, fmt.Errorf("handshake exceeded %s", timeout)
+	}
+	if ds, ok := st.(interface{ SetDeadline(time.Time) error }); ok {
+		_ = ds.SetDeadline(time.Time{})
+	}
+	return lc, false, nil
+}
+
+// authConn performs the application handshake on an already-open control
+// stream and returns a ready liveConn.
+func (c *Commander) authConn(conn transport.Conn, st transport.Stream, password string) (*liveConn, bool, error) {
+	ctl := frame.NewControl(st)
+	if err := ctl.Send(proto.THello, proto.Hello{Role: "commander"}); err != nil {
+		return nil, false, err
+	}
+	env, err := ctl.Recv()
+	if err != nil {
+		return nil, false, fmt.Errorf("server handshake failed: %w", err)
+	}
+	if env.Type != proto.THelloAck {
+		return nil, false, fmt.Errorf("expected hello_ack, got %s", env.Type)
+	}
+	ack, err := proto.Decode[proto.HelloAck](env)
+	if err != nil {
+		return nil, false, fmt.Errorf("invalid hello_ack: %w", err)
+	}
+	if err := ctl.Send(proto.TAuth, proto.Auth{Password: password}); err != nil {
+		return nil, false, err
+	}
+	env, err = ctl.Recv()
+	if err != nil {
+		return nil, false, fmt.Errorf("auth handshake failed: %w", err)
+	}
+	if env.Type != proto.TAuthResult {
+		return nil, false, fmt.Errorf("expected auth_result, got %s", env.Type)
+	}
+	ar, err := proto.Decode[proto.AuthResult](env)
+	if err != nil {
+		return nil, false, fmt.Errorf("invalid auth_result: %w", err)
+	}
+	if !ar.OK {
+		return nil, true, fmt.Errorf("auth failed: %s", ar.Reason)
+	}
+	features := make(map[string]bool, len(ack.Features))
+	for _, f := range ack.Features {
+		features[f] = true
+	}
+	return &liveConn{conn: conn, ctl: ctl, ctlStream: st, name: ack.ServerName, features: features}, false, nil
+}
+
+// remaining returns the handshake budget, capped by the shared deadline.
+func (c *Commander) remaining(ctx context.Context) time.Duration {
+	timeout := c.timeout
+	if deadline, ok := ctx.Deadline(); ok {
+		if rem := time.Until(deadline); rem < timeout {
+			timeout = rem
+		}
+	}
+	if timeout < 0 {
+		return 0
+	}
+	return timeout
 }
 
 // ResolveServers returns the effective server list: inline (pass:addr) or config.

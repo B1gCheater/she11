@@ -29,6 +29,7 @@ Required: a `she11_commander` binary and a TOML config with at least one `[[serv
 [general]
 shell_type = "default"   # exec/start_shell default when caller omits shell_type
 transport  = "auto"      # auto | udp | tcp
+ip_protocol = "auto"     # relay address family: auto|ipv4|ipv6|prefer-ipv4|prefer-ipv6
 timeout    = 10          # per-step seconds: dial, handshake, roster, OPEN, close
 
 [[server]]               # multiple entries allowed, tried in config order
@@ -44,6 +45,7 @@ token  = "<bearer token>"   # http mode only; empty = no auth
 Known facts:
 
 - With zero `[[server]]` entries, MCP startup fails immediately (exit 2).
+- `ip_protocol` controls only commander -> relay dialing. It is a deployment setting, not an MCP tool parameter; change it in TOML or with `--ip-protocol` and restart the process.
 - The `[mcp] mode` field is **ignored**: MCP mode must be started with the `--mcp` flag.
 - Sessions live in the commander process memory only; there is no session recovery. A restarted commander loses every in-memory session.
 

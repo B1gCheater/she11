@@ -27,6 +27,16 @@ shell_type = "default"
 # auto = QUIC first, then TLS/TCP; force one transport with "udp" or "tcp".
 transport  = "auto"
 
+# Address family for commander -> relay connections:
+#   auto | ipv4 | ipv6 | prefer-ipv4 | prefer-ipv6
+# "auto" leaves selection to the OS/library (TCP Happy Eyeballs, quic-go's
+# own choice). Strict modes never fall back to the other family; prefer-*
+# tries the preferred family first and only then the other one. The policy
+# applies to every configured relay. It does NOT affect client -> relay
+# connections, and DNS queries are outside its scope. Override per invocation
+# with --ip-protocol.
+ip_protocol = "auto"
+
 # Per-operation timeout in seconds: dial, handshake, roster query, OPEN,
 # shell_close. It is not a total deadline for a long-running command; exec has
 # its own timeout_ms argument.

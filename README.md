@@ -50,7 +50,7 @@ For a plain `go build ./...` without the build script, copy `src/shared/gen/conf
 ## Quick start
 
 1. Edit `config/she11_server.toml` (listen planes, `magic_list`, `commander_password`) and start the relay.
-2. Edit `config/she11_commander.toml` with your relay's commander-plane address and password, then place it next to the commander binary (or pass `-c`).
+2. Edit `config/she11_commander.toml` with your relay's commander-plane address and password, then place it next to the commander binary (or pass `-c`). Set `[general] ip_protocol` (or pass `--ip-protocol`) to force or prefer IPv4/IPv6 for commander-to-relay connections; `auto` keeps the OS/library default.
 3. Verify the fleet:
 
 ```powershell

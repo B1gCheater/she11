@@ -81,7 +81,12 @@ func (b *testRelay) dropConns() {
 // does not execute commands on the host.
 func startTestRelay(t *testing.T, serverTLS *tls.Config, name string, behavior *testRelay) ServerConf {
 	t.Helper()
-	ln, err := transport.Listen("tcp", "127.0.0.1:0", serverTLS)
+	return startTestRelayAt(t, serverTLS, name, behavior, "127.0.0.1:0")
+}
+
+func startTestRelayAt(t *testing.T, serverTLS *tls.Config, name string, behavior *testRelay, listenAddr string) ServerConf {
+	t.Helper()
+	ln, err := transport.Listen("tcp", listenAddr, serverTLS)
 	if err != nil {
 		t.Fatal(err)
 	}
