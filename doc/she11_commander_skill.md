@@ -280,6 +280,8 @@ A directory is streamed as a tar container and extracted while it arrives. The r
 
 Arguments: `client_id`, `local_path` (on the commander host) and `remote_path` (on the target) required; `compress`, `overwrite`, `max_size` as above. A directory is always archived as tar; `remote_path` becomes the directory name and the source contents are placed directly inside it. `overwrite=false` refuses an existing destination; `overwrite=true` merges, overwriting same-path files but never deleting destination-only files.
 
+Bandwidth: the CLI `--rate BYTES` caps one transfer in bytes per second (0 = unlimited). MCP tools do not take a per-call rate; they use the commander's `[transfer].rate` default.
+
 ## 8. Standard workflows
 
 ### One-shot exec
@@ -368,8 +370,8 @@ she11_commander --check-server [PASS:ADDR,...]        probe relay health
 she11_commander --list-client [PASS:ADDR,...]         list clients (merged view)
 she11_commander --start-shell TARGET [--shell-type TYPE] [--server PASS:ADDR,...] [--tcp|--udp]
 she11_commander --exec TARGET -- CMD                   one-shot command
-she11_commander download [--compress none|zstd|gzip] [--overwrite] [--max-size N] ID REMOTE [LOCAL]
-she11_commander upload   [--compress none|zstd|gzip] [--overwrite] [--max-size N] ID LOCAL REMOTE
+she11_commander download [--compress none|zstd|gzip] [--overwrite] [--max-size N] [--rate BYTES] ID REMOTE [LOCAL]
+she11_commander upload   [--compress none|zstd|gzip] [--overwrite] [--max-size N] [--rate BYTES] ID LOCAL REMOTE
 she11_commander --mcp {stdio|http} [--mcp-listen ADDR] [--mcp-token TOKEN]
 ```
 

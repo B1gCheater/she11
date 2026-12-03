@@ -32,6 +32,7 @@ type Config struct {
 		Compress    string `toml:"compress"`     // none | zstd | gzip
 		IdleTimeout int    `toml:"idle_timeout"` // seconds without bytes before abort
 		MaxSize     int64  `toml:"max_size"`     // bytes, 0 = unlimited
+		Rate        int64  `toml:"rate"`         // bytes per second, 0 = unlimited
 		Preserve    bool   `toml:"preserve"`     // keep mode + mtime
 		Symlinks    string `toml:"symlinks"`     // skip | keep
 	} `toml:"transfer"`
@@ -94,6 +95,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Transfer.MaxSize < 0 {
 		return fmt.Errorf("transfer.max_size must be >= 0")
+	}
+	if c.Transfer.Rate < 0 {
+		return fmt.Errorf("transfer.rate must be >= 0")
 	}
 	return nil
 }

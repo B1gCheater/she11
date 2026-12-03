@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,8 @@ type TransferOptions struct {
 	Compress    string
 	Overwrite   bool
 	MaxSize     int64
+	Rate        int64 // bytes per second, 0 = unlimited
+	RateSet     bool
 	Symlinks    string
 	Preserve    bool
 	IdleTimeout time.Duration
@@ -60,6 +63,9 @@ func (c *Commander) transferOptions(o TransferOptions) TransferOptions {
 	}
 	if o.MaxSize == 0 {
 		o.MaxSize = c.cfg.Transfer.MaxSize
+	}
+	if !o.RateSet {
+		o.Rate = c.cfg.Transfer.Rate
 	}
 	if !o.Preserve {
 		o.Preserve = c.cfg.Transfer.Preserve
@@ -195,7 +201,11 @@ func (c *Commander) transferDownload(servers []ServerConf, target, remote, local
 			cb = func(done, _ int64) { q.update(done) }
 		}
 	}
-	stats, err := filetransfer.ReceivePath(idleStream{stm, opts.IdleTimeout}, local, kind,
+	var src io.Reader = idleStream{stm, opts.IdleTimeout}
+	if opts.Rate > 0 {
+		src = newRateReader(src, opts.Rate, ctx)
+	}
+	stats, err := filetransfer.ReceivePath(src, local, kind,
 		filetransfer.Options{Compress: opts.Compress, Overwrite: opts.Overwrite,
 			Preserve: opts.Preserve, Symlinks: opts.Symlinks, MaxSize: opts.MaxSize},
 		res.Size, cb)
@@ -305,7 +315,11 @@ func (c *Commander) transferUpload(servers []ServerConf, target, local, remote s
 			cb = func(done, _ int64) { q.update(done) }
 		}
 	}
-	stats, err := filetransfer.SendPath(idleStream{stm, opts.IdleTimeout}, local,
+	var dst io.Writer = idleStream{stm, opts.IdleTimeout}
+	if opts.Rate > 0 {
+		dst = newRateWriter(dst, opts.Rate, ctx)
+	}
+	stats, err := filetransfer.SendPath(dst, local,
 		filetransfer.Options{Compress: opts.Compress, Overwrite: opts.Overwrite,
 			Preserve: opts.Preserve, Symlinks: opts.Symlinks, MaxSize: opts.MaxSize},
 		total, files, cb)

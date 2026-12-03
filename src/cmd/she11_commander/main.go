@@ -270,6 +270,7 @@ options:
   --compress none|zstd|gzip   compress the stream (default: config/none)
   --overwrite                 overwrite existing destination files (merge)
   --max-size BYTES            size limit, 0 = unlimited (default: config)
+  --rate BYTES                bytes per second, 0 = unlimited (default: config)
   -c, --config PATH           config file
   -j, --json                  machine-readable result
   --timeout SEC               connect/handshake timeout
@@ -291,6 +292,7 @@ options:
   --compress none|zstd|gzip   compress the stream (default: config/none)
   --overwrite                 overwrite existing destination files (merge)
   --max-size BYTES            size limit, 0 = unlimited (default: config)
+  --rate BYTES                bytes per second, 0 = unlimited (default: config)
   -c, --config PATH           config file
   -j, --json                  machine-readable result
   --timeout SEC               connect/handshake timeout
@@ -317,6 +319,8 @@ func runTransferCommand(kind string, argv []string) int {
 		compress   string
 		overwrite  bool
 		maxSize    int64
+		rate       int64
+		rateSet    bool
 		help       bool
 		forceTCP   bool
 		forceUDP   bool
@@ -331,6 +335,7 @@ func runTransferCommand(kind string, argv []string) int {
 	fs.StringVar(&compress, "compress", "", "")
 	fs.BoolVar(&overwrite, "overwrite", false, "")
 	fs.Int64Var(&maxSize, "max-size", 0, "")
+	fs.Int64Var(&rate, "rate", 0, "")
 	fs.BoolVar(&help, "h", false, "")
 	fs.BoolVar(&help, "help", false, "")
 	fs.BoolVar(&forceTCP, "tcp", false, "")
@@ -360,24 +365,30 @@ func runTransferCommand(kind string, argv []string) int {
 		forceProto = "udp"
 	}
 
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "rate" {
+			rateSet = true
+		}
+	})
+
 	// Pick up transfer flags that followed the positional arguments.
 	pos := make([]string, 0, len(fs.Args()))
 	rest := fs.Args()
 	for i := 0; i < len(rest); i++ {
-		switch rest[i] {
-		case "--":
+		switch {
+		case rest[i] == "--":
 			pos = append(pos, rest[i+1:]...)
 			i = len(rest)
-		case "--overwrite":
+		case rest[i] == "--overwrite":
 			overwrite = true
-		case "--compress":
+		case rest[i] == "--compress":
 			if i+1 >= len(rest) {
 				fmt.Fprintln(os.Stderr, "--compress requires a value")
 				return 2
 			}
 			i++
 			compress = rest[i]
-		case "--max-size":
+		case rest[i] == "--max-size":
 			if i+1 >= len(rest) {
 				fmt.Fprintln(os.Stderr, "--max-size requires a value")
 				return 2
@@ -387,13 +398,29 @@ func runTransferCommand(kind string, argv []string) int {
 				fmt.Fprintln(os.Stderr, "--max-size must be a non-negative integer")
 				return 2
 			}
-		case "-j", "--json":
+		case rest[i] == "--rate":
+			if i+1 >= len(rest) {
+				fmt.Fprintln(os.Stderr, "--rate requires a value")
+				return 2
+			}
+			i++
+			if _, err := fmt.Sscan(rest[i], &rate); err != nil || rate < 0 {
+				fmt.Fprintln(os.Stderr, "--rate must be a non-negative integer")
+				return 2
+			}
+			rateSet = true
+		case strings.HasPrefix(rest[i], "--rate="):
+			if _, err := fmt.Sscan(strings.TrimPrefix(rest[i], "--rate="), &rate); err != nil || rate < 0 {
+				fmt.Fprintln(os.Stderr, "--rate must be a non-negative integer")
+				return 2
+			}
+			rateSet = true
+		case rest[i] == "-j" || rest[i] == "--json":
 			jsonOut = true
 		default:
 			pos = append(pos, rest[i])
 		}
 	}
-
 	var target, local, remote string
 	switch kind {
 	case "download":
@@ -447,6 +474,8 @@ func runTransferCommand(kind string, argv []string) int {
 		Compress:  compress,
 		Overwrite: overwrite,
 		MaxSize:   maxSize,
+		Rate:      rate,
+		RateSet:   rateSet,
 		JSON:      jsonOut,
 		Context:   ctx,
 		ProtoKind: forceProto,
