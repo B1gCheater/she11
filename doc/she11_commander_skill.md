@@ -7,11 +7,11 @@ description: Drive the she11 remote-management network through its `she11_comman
 
 she11 is a cross-platform, SSH-alternative remote-management network with high-performance UDP (QUIC) transport and TCP fallback, built so sessions survive hostile networks. Three roles:
 
-- **commander** — the operator console you drive (Windows/POSIX binary). A pure outbound client; it never accepts inbound connections. Exposes a CLI and an MCP server.
+- **commander** — the operator console you drive (Windows/POSIX binary). Relay traffic is pure outbound; it never accepts inbound connections from relays. Exposes a CLI and an MCP server; `--mcp http` *does* open a local listening HTTP port (bind loopback only).
 - **relay (server)** — the rendezvous plane. The commander connects to its *commander plane* port; clients register on their own plane. Multiple relays are merged into one deduplicated fleet view.
 - **client** — an agent on each managed machine (Windows or POSIX). Registered devices appear in the roster with their hostname, OS/arch, username, available shells, and capability flags.
 
-The commander connects to configured relays and drives devices through **7 MCP tools** (fully machine-readable via `structuredContent`) plus a CLI for humans. This file is written for an AI agent: no pleasantries, only executable facts. Where document and code disagree, the code wins (`src/commander/mcp.go`, `src/commander/interactive.go`, `src/shared/proto/messages.go`); report the drift to the maintainer.
+The commander connects to configured relays and drives devices through **9 MCP tools** (fully machine-readable via `structuredContent`) plus a CLI for humans. This file is written for an AI agent: no pleasantries, only executable facts. Where document and code disagree, the code wins (`src/commander/mcp.go`, `src/commander/interactive.go`, `src/shared/proto/messages.go`); report the drift to the maintainer.
 
 ## 1. Five rules to internalize first
 
@@ -72,7 +72,7 @@ she11_commander -c she11_commander.toml --mcp http --mcp-listen 127.0.0.1:8899 -
 - `Authorization: Bearer <token>` is required when a token is configured (missing/wrong → 401).
 - `MCP-Protocol-Version: 2025-06-18` is optional; a different value → 400.
 - `Content-Type` is optional; if present its media type must be `application/json` (charset allowed), else 415.
-- `Origin`, when present, must be a loopback host (`localhost`, any `127.x.x.x`, `::1`) without path/query/fragment/userinfo, else 403. The port is not checked.
+- `Origin`, when present, must use scheme `http` or `https`, have a loopback host (`localhost`, any `127.x.x.x`, `::1`) without path/query/fragment/userinfo, else 403. The port is not checked.
 - Plain HTTP: bind loopback only or front it with TLS. Never expose it to the public internet.
 
 ### 3.3 HTTP surface
@@ -80,7 +80,9 @@ she11_commander -c she11_commander.toml --mcp http --mcp-listen 127.0.0.1:8899 -
 | Condition | HTTP status | JSON-RPC code |
 |---|---|---|
 | Well-formed request | 200 + result | — |
-| Notification (no `id`) | 202, no body | — |
+| Notification (no `id`) | 202, no body | — (dropped before dispatch; only `notifications/cancelled` acts, by cancelling an in-flight id) |
+| Cancelled / context done / nil response | 202, no body | — |
+| Duplicate in-flight request `id` | 400 | `-32600` |
 | Malformed JSON body | 400 | `-32700` |
 | Non-JSON-RPC 2.0 body | 400 | `-32600` |
 | Bad tool-call params | 200 | `-32602` (protocol error — fix the call, do not retry it) |
@@ -91,12 +93,12 @@ she11_commander -c she11_commander.toml --mcp http --mcp-listen 127.0.0.1:8899 -
 | Non-POST method | 405 | `-32600` |
 | Body over 1 MiB | 413 | `-32600` |
 
-CORS: preflight `OPTIONS` → 204; allowed headers `Content-Type, Authorization, MCP-Protocol-Version`; methods `POST, OPTIONS`.
+CORS: preflight `OPTIONS` → 204 (a disallowed `Origin` is rejected first with 403 / `-32000`); allowed headers `Content-Type, Authorization, MCP-Protocol-Version`; methods `POST, OPTIONS`.
 
 ## 4. Handshake and self-check (run in this order)
 
 1. `initialize` → expect `protocolVersion=2025-06-18`, `serverInfo.name=she11_commander`.
-2. `tools/list` → exactly 7 tools; `exec`'s input schema includes `cwd`/`env`/`tty` and its output schema includes `error_code`/`exec_backend`/`stdout`/`stderr`.
+2. `tools/list` → exactly 9 tools; `exec`'s input schema includes `cwd`/`env`/`tty` and its output schema includes `error_code`/`exec_backend`/`stdout`/`stderr`.
 3. `check_server` → `reachable >= 1` (means *authenticated* status RPC success, not merely TCP-open).
 4. `list_client` → target device visible; note its `caps` (`exec_pipe` present = modern client; empty caps = old client, exec falls back to PTY).
 5. `exec` a marker command → `execution_state=completed`, `exit_code=0`, marker in `output`.
@@ -123,7 +125,7 @@ If any step behaves differently, check the binary/build version before changing 
 
 Calls use `{"jsonrpc":"2.0","id":N,"method":"tools/call","params":{"name":"<tool>","arguments":{...}}}`.
 
-Parameter validation failure is a **protocol error** (JSON-RPC `-32602`), not an `isError=true` tool result — it produces no result at all. Fix the arguments; never retry the same request. Always include an `id`: a request without one is a notification — it still executes, but the response is discarded (stdio: nothing; HTTP: 202).
+Parameter validation failure is a **protocol error** (JSON-RPC `-32602`), not an `isError=true` tool result — it produces no result at all. Fix the arguments; never retry the same request. Always include an `id`: both transports drop ID-less requests **before dispatch** (stdio: nothing; HTTP: 202), so a `tools/call` without an `id` does not execute. The only ID-less message with an effect is `notifications/cancelled`, which cancels a named in-flight request.
 
 ## 6. Target resolution (`client_id`)
 
@@ -135,7 +137,7 @@ The roster merges and dedupes across all configured relays; one device may be se
 
 ## 7. Tool reference
 
-Every tool result (success or tool-level failure) carries `structuredContent` plus a `content[].text` compatibility layer. `error_code` is the stable machine code; `error` is human text — never parse `error` for decisions.
+Tool results normally carry `structuredContent` plus a `content[].text` compatibility layer, but `structuredContent` is attached only when non-nil: bare `mcpErr` results (e.g. an unknown tool or a local `file_get` temp-dir failure) have none. `error_code` is the stable machine code; `error` is human text — never parse `error` for decisions.
 
 ### 7.1 `check_server` — relay health
 
@@ -176,14 +178,14 @@ No arguments. Read-only; partial relay failures are reported alongside rows inst
 | `client_id` | yes | — | Full id or globally unique prefix |
 | `command` | yes | — | Interpreted by the remote shell; no extra escaping is added — use the target platform's syntax |
 | `shell_type` | no | config value | `pwsh` / `powershell` / `cmd` / `fish` / `zsh` / `bash` / `sh` / `default` |
-| `timeout_ms` | no | 30000 | Wait for process exit *after* the session opens; not a total deadline |
+| `timeout_ms` | no | 30000 | Wait for process exit *after* the session opens; not a total deadline. Schema range `1..2147483647` |
 | `cwd` | no | empty | Working dir on target; must exist. Requires the non-PTY backend |
 | `env` | no | `{}` | String key/values merged into the inherited environment (PATH preserved). Requires the non-PTY backend |
 | `tty` | no | false | `true` forces the legacy PTY backend (merges stdout/stderr) |
-| `max_output_bytes` | no | 0 | Response budget; head+tail kept, omitted middle counted in `discarded_bytes` |
+| `max_output_bytes` | no | 0 when omitted | Response budget; head+tail kept, omitted middle counted in `discarded_bytes`. Schema range `1..2147483647` — explicit `0` is a `-32602` protocol error |
 | `raw_output` | no | false | `true` returns the exact byte stream, no control-sequence sanitization |
 
-**Backend selection.** Default is `exec_pipe`: non-PTY, real stdout/stderr separation, no ConPTY, stdin at EOF from the start — used only when the client advertises `exec_pipe` *and* the relay forwards it, otherwise the call falls back to PTY. `tty=true` forces PTY (programs that require a console). Requesting `cwd`/`env` on a link that cannot support them fails with `error_code=capability_unsupported`, `execution_state=not_started`, `safe_to_retry=true` — the parameters are never silently dropped.
+**Backend selection.** Default is `exec_pipe`: non-PTY, real stdout/stderr separation, no ConPTY, stdin at EOF from the start — used only when the client advertises `exec_pipe` *and* the relay forwards it, otherwise the call falls back to PTY. `tty=true` forces PTY (programs that require a console). Requesting `cwd`/`env` on a link that cannot support them fails with `error_code=capability_unsupported`, `execution_state=not_started`, `safe_to_retry=true` — the parameters are never silently dropped. That code comes from commander-side preflight gating; a rejected `cwd`/`env` from the client itself maps to `invalid_argument`.
 
 **Output (`structuredContent`).**
 
@@ -240,19 +242,19 @@ The session occupies one of the client's `max_shell` slots until `shell_close` o
 - Interrupt a running command: send `"\x03"` (Ctrl-C).
 - A write with no line terminator returns a `note` that it will not execute.
 
-Output: `ok` (bool), `bytes` (accepted count), `note`, `error_code` (`session_not_found` / `connection_lost`).
+Output: `ok` (bool), `bytes` (accepted count), `note`, `error_code` (`session_not_found` / `connection_lost`), `error` (human text).
 
 ### 7.6 `shell_read` — incremental output
 
 | Param | Default | Meaning |
 |---|---|---|
 | `session_id` | required | Session |
-| `timeout_ms` | 8000 | Max wait |
-| `quiet_ms` | 300 | Silence window that ends the read; raise it for bursty output |
-| `max_output_bytes` | 0 | Response budget |
+| `timeout_ms` | 8000 | Max wait; schema range `1..2147483647` |
+| `quiet_ms` | 300 | Silence window that ends the read; raise it for bursty output; schema range `1..2147483647` |
+| `max_output_bytes` | 0 when omitted | Response budget; schema range `1..2147483647` — explicit `0` is a `-32602` protocol error |
 | `raw_output` | false | Exact terminal byte stream incl. escape sequences |
 
-Output: `output`, `session_exited`, `exit_code` (structured `null` when unknown; the text layer prints `-1`), `truncated`, `discarded_bytes`, `output_raw`, `command_done`, plus `error_code` on failure.
+Output: `output`, `session_exited`, `exit_code` (structured `null` when unknown; the text layer prints `-1`), `truncated`, `discarded_bytes`, `output_raw`, `command_done`, plus `error_code` and `error` on failure.
 
 Semantics:
 
@@ -266,19 +268,19 @@ Semantics:
 
 Closes the session and terminates its process tree on the client; waits for the remote teardown ack (the freed slot is immediately reusable), and on ack timeout reports an error but cleans up locally anyway.
 
-Output: `closed`, `session_id`, `exit_code` (null when unknown), `error_code` (`session_not_found` / `open_timeout` / `connection_lost`).
+Output: `closed`, `session_id`, `exit_code` (null when unknown), `error_code` (`session_not_found` / `open_timeout` / `connection_lost`), `error` (human text).
 
 Observed: closing an active shell can return `closed=true` with a non-zero `exit_code` (forced termination). Judge success by `closed`.
 
 ### 7.8 `file_get` — download a file or directory
 
-Arguments: `client_id` and `remote_path` required; `local_path` optional (a fresh temporary directory is used when omitted); `compress` = `none|zstd|gzip`; `overwrite` (default false); `max_size` in bytes (0 = config).
+Arguments: `client_id` and `remote_path` required; `local_path` optional (a fresh temporary directory is used when omitted); `compress` = `none|zstd|gzip`; `overwrite` (default false); `max_size` in bytes (`0` = config, schema maximum `2147483647`).
 
-A directory is streamed as a tar container and extracted while it arrives. The receiver computes SHA-256 over the wire payload and only renames the destination into place after the trailer validates, so a corrupted transfer never appears as a successful file. Output fields: `ok`, `direction`, `client_id`, `source`, `destination`, `kind`, `bytes`, `files`, `wire_bytes`, `sha256`, `duration_ms`. Every byte traverses the relay; there is no peer-to-peer path.
+A directory is streamed as a tar container and extracted while it arrives. The receiver computes SHA-256 over the wire payload, and each file is committed atomically (temp file + rename) as it arrives; the trailer is validated only after all writes complete. A trailer mismatch is reported as an error, but files already committed are not rolled back — do not assume a failed transfer removed them. Output fields: `ok`, `direction`, `client_id`, `source`, `destination`, `kind`, `bytes`, `files`, `wire_bytes`, `sha256`, `wire_sha256`, `duration_ms`. Every byte traverses the relay; there is no peer-to-peer path.
 
 ### 7.9 `file_put` — upload a file or directory
 
-Arguments: `client_id`, `local_path` (on the commander host) and `remote_path` (on the target) required; `compress`, `overwrite`, `max_size` as above. A directory is always archived as tar; `remote_path` becomes the directory name and the source contents are placed directly inside it. `overwrite=false` refuses an existing destination; `overwrite=true` merges, overwriting same-path files but never deleting destination-only files.
+Arguments: `client_id`, `local_path` (on the commander host) and `remote_path` (on the target) required; `compress`, `overwrite`, `max_size` as above. Output fields are the same as `file_get` (including `wire_sha256`). A directory is always archived as tar; `remote_path` becomes the directory name and the source contents are placed directly inside it. `overwrite=false` refuses an existing destination; `overwrite=true` merges, overwriting same-path files but never deleting destination-only files.
 
 Bandwidth: the CLI `--rate BYTES` caps one transfer in bytes per second (0 = unlimited). MCP tools do not take a per-call rate; they use the commander's `[transfer].rate` default.
 
@@ -342,13 +344,13 @@ Interrupt a running command with `\x03` via `shell_write`.
 
 - No `list_sessions`, no session recovery: a commander restart drops every in-memory session.
 - No background-task API: `exec` `timeout_ms` expiry means the caller gave up.
-- An HTTP disconnect/cancel does not propagate to remote execution; rely on timeouts or explicit `shell_close`.
+- An HTTP disconnect/cancel does not propagate to `exec`/shell execution; rely on timeouts or explicit `shell_close`. It *does* propagate to `file_get`/`file_put`, which close the transfer stream and connection on cancellation.
 - PTY merges streams by OS design: `stdout`/`stderr` are null there.
 - Per-device concurrency is capped by the client's `--max-shell` (`0` = unlimited); the commander cannot bypass it.
 - No `audit.jsonl` implementation; logs are relay connection logs and shell dumps only.
 - MCP HTTP is single POST + JSON response; no SSE, no session negotiation headers.
-- Tool set is fixed at 7; no `shell_resize` — MCP sessions are fixed at 200x50.
-- `tools/call` must carry an `id`; without one it is a notification (executes, response discarded).
+- Tool set is fixed at 9; no `shell_resize` — MCP sessions are fixed at 200x50.
+- `tools/call` must carry an `id`; without one the request is dropped before dispatch (no execution, no response body).
 - Internal output buffer keeps the newest 1 MiB; `max_output_bytes` is a separate response budget.
 
 ## 11. Verified integration notes (live deployment)
@@ -357,13 +359,13 @@ Interrupt a running command with `\x03` via `shell_write`.
 - `cwd` + `env` work end-to-end through a modern client (observed env override with `echo %VAR%`).
 - `check_server` counted 2 connections for a fleet whose deduplicated roster had 1 device — server-side counts are connections, not devices.
 - A missing `cwd` returns `invalid_argument`, `execution_state=not_started`, `safe_to_retry=true`.
-- A `tools/call` without `id` executes but the response is discarded; a UTF-8 BOM before the first `{` yields `-32700 parse error` on line 1 — write request files BOM-less.
-- Batch-style "start process → feed lines → close stdin" runs in order and the commander exits on EOF; sessions do not survive the process (`session_not_found`).
+- A `tools/call` without `id` is dropped before dispatch (it does not execute); a UTF-8 BOM before the first `{` yields `-32700 parse error` on line 1 — write request files BOM-less.
+- Batch-style "start process → feed lines → close stdin": lines are read in order, but each request is dispatched in its own goroutine, so execution/responses are not ordered. The commander exits on EOF and sessions do not survive the process (`session_not_found`).
 - `shell_close` on an active session returns `closed=true` even when `exit_code` is non-zero (forced termination).
 
 ## 12. CLI quick reference
 
-The same binary is a human/ops CLI. Config lookup: `./she11_commander.toml` in the working directory unless `-c PATH` says otherwise. `-j`/`--json` switches probe/list output to machine-readable JSON matching the MCP field names.
+The same binary is a human/ops CLI. Config lookup: next to the executable first, then `./she11_commander.toml` in the working directory; `-c PATH` overrides both. `-j`/`--json` switches probe/list output to machine-readable JSON matching the MCP field names.
 
 ```text
 she11_commander --check-server [PASS:ADDR,...]        probe relay health
@@ -376,17 +378,17 @@ she11_commander --mcp {stdio|http} [--mcp-listen ADDR] [--mcp-token TOKEN]
 ```
 
 - Targets accept the same resolution rules as MCP `client_id` (full id, unique prefix, observed address, hostname).
-- Text output for `--list-client` and `--check-server` is a pipe-separated table (dynamic widths, CJK-aware alignment); relay failures print as `server error: name (addr): reason` lines below the table, and `--check-server` ends with `N of N reachable`.
-- Exit codes: `0` success; `2` usage/config error; `3` no relay reachable (probe/list); `9` single-instance mutex held by another commander.
+- Text output for `--list-client` and `--check-server` is a pipe-separated table (dynamic widths, CJK-aware alignment); `--check-server` prints `N of N reachable` immediately after the table, then any `server error: name (addr): reason` lines below it.
+- Exit codes: `0` success; `1` generic failure; `2` usage/config error; `3` no relay reachable (probe/list) or target-resolution failure in `--start-shell`; `4` client offline, `6` auth denied / session limit, `7` shell unavailable, `8` open timeout (OPEN rejection codes); `9` single-instance mutex held by another commander; `100+n` remote command exit code (`--exec` / `--start-shell`); `130` cancelled transfer.
 
 ## 13. Build and version note
 
-Build from source with the bundled builder (server certificate is the only build-time input for the commander; it is embedded as the trust anchor):
+Build from source with the bundled builder (the server certificate is embedded as the trust anchor; optional `--dns`/`--doh` resolvers are also build-time inputs):
 
 ```text
 python builder.py commander --target windows -a amd64 --server-cert config/server.crt -o bin/commander.exe
 ```
 
-Roles: `client`, `server`, `commander` (each takes `--target`/`-a`/`-o`; client builds additionally embed fleet magic and relay addresses via genconfig).
+Roles: `client`, `server`, `commander` (each takes `--target`/`-a`/`-o`; client builds additionally embed fleet magic and relay addresses via genconfig). Both `client` and `commander` accept `--dns` / `--doh` / `--dns-timeout` / `--allow-dns-fallback` at build time; relay hostnames then resolve through those resolvers instead of system DNS. This matters on Android/Termux, where netd is unusable by Go's pure resolver: build with `--dns`/`--doh`, or configure relay addresses as IP literals.
 
 This document targets the 2026-12-03 commander build (9 tools + `structuredContent` + `exec_pipe` + relay-streamed file transfer), with the 2026-11-19 CLI table output for `--check-server`/`--list-client`. If a newer binary behaves differently, re-check `tools/list` schemas and the project source — the source is authoritative over this document.
