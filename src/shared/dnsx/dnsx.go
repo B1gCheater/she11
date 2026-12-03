@@ -55,6 +55,28 @@ func (r *Resolver) Lookup(ctx context.Context, host string) (v4, v6 []net.IP, er
 	return nil, nil, fmt.Errorf("dnsx: all resolvers failed for %s", host)
 }
 
+// LookupNetIP adapts Lookup to transport.LookupNetIPFunc. The network
+// argument is accepted for signature compatibility; Lookup always queries
+// both A and AAAA records.
+func (r *Resolver) LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
+	v4, v6, err := r.Lookup(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]netip.Addr, 0, len(v4)+len(v6))
+	for _, ips := range [][]net.IP{v4, v6} {
+		for _, ip := range ips {
+			if a, ok := netip.AddrFromSlice(ip); ok {
+				out = append(out, a.Unmap())
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("dnsx: no addresses for %s", host)
+	}
+	return out, nil
+}
+
 func (r *Resolver) timeoutCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, r.Timeout)
 }

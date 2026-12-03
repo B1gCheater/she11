@@ -7,11 +7,14 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"net"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"she11/src/shared/dnsx"
 	"she11/src/shared/frame"
 	"she11/src/shared/gen"
 	"she11/src/shared/proto"
@@ -23,6 +26,9 @@ type Commander struct {
 	cfg     Config
 	tlsCfg  *tls.Config
 	timeout time.Duration
+	// resv resolves relay hostnames with build-time DNS/DoH settings. Nil in
+	// directly constructed test Commanders, which then use system DNS.
+	resv *dnsx.Resolver
 }
 
 // New builds the commander.
@@ -36,10 +42,28 @@ func New(cfg Config) (*Commander, error) {
 		return nil, err
 	}
 	c := &Commander{cfg: cfg, tlsCfg: tcfg, timeout: 10 * time.Second}
+	c.resv = &dnsx.Resolver{
+		Plain:       gen.Config.DNS,
+		DoH:         gen.Config.DoH,
+		Timeout:     time.Duration(gen.Config.DNSTimeoutSec) * time.Second,
+		AllowSystem: gen.Config.DNSAllowFallback,
+	}
+	if c.resv.Timeout <= 0 {
+		c.resv.Timeout = 5 * time.Second
+	}
 	if cfg.General.Timeout > 0 {
 		c.timeout = time.Duration(cfg.General.Timeout) * time.Second
 	}
 	return c, nil
+}
+
+// lookupNetIP resolves relay hostnames through the injected resolver, or the
+// system resolver for Commanders built without one.
+func (c *Commander) lookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
+	if c.resv != nil {
+		return c.resv.LookupNetIP(ctx, network, host)
+	}
+	return net.DefaultResolver.LookupNetIP(ctx, network, host)
 }
 
 // liveConn is one authed server connection.
@@ -108,7 +132,7 @@ func (c *Commander) dialAuth(addr, password, protoKind string) (*liveConn, error
 
 	// The family plan is transport-independent: the same candidates are used
 	// for QUIC and TLS/TCP, and transport preference remains the outer loop.
-	groups, err := transport.DialGroups(ctx, addr, protocol)
+	groups, err := transport.DialGroupsWithLookup(ctx, addr, protocol, c.lookupNetIP)
 	if err != nil {
 		return nil, err
 	}

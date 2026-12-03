@@ -60,7 +60,12 @@ python builder.py commander --target windows -a amd64 --server-cert config/serve
 # client and server are built the same way
 python builder.py client --target linux -a amd64 --server-cert config/server.crt --magic "0000000000000000" --udp-server-list "relay.example.com:2077" --ip-protocol prefer-ipv4 -o bin/client
 python builder.py server --target linux -a amd64 -o bin/server
+
+# Termux / Android: pin resolvers at build time so relay hostnames resolve
+python builder.py commander --target linux -a arm64 --server-cert config/server.crt --dns "223.5.5.5,119.29.29.29" -o bin/commander
 ```
+
+`--dns` / `--doh` (plus `--dns-timeout` and `--allow-dns-fallback`) are available for both `client` and `commander`. Go's resolver cannot use Android's netd; a Termux binary built without an explicit resolver can only reach relays addressed by IP literal.
 
 Run `python builder.py --help` for all roles and options.
 

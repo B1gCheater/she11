@@ -49,9 +49,43 @@ func DialGroups(ctx context.Context, addr string, protocol IPProtocol) ([][]stri
 	return dialGroups(ctx, addr, protocol, net.DefaultResolver.LookupNetIP)
 }
 
-type lookupNetIPFunc func(ctx context.Context, network, host string) ([]netip.Addr, error)
+// LookupNetIPFunc resolves a host to addresses. Its signature matches
+// net.Resolver.LookupNetIP so callers with an explicit resolver can inject it.
+type LookupNetIPFunc func(ctx context.Context, network, host string) ([]netip.Addr, error)
 
-func dialGroups(ctx context.Context, addr string, protocol IPProtocol, lookup lookupNetIPFunc) ([][]string, error) {
+// DialGroupsWithLookup is DialGroups with an injected resolver. Unlike
+// DialGroups, "auto" also resolves hostnames through lookup (every address
+// goes into one group so dialGroup can race them). Without that, an injected
+// --dns/--doh setting would be bypassed by the dialer's system resolver.
+func DialGroupsWithLookup(ctx context.Context, addr string, protocol IPProtocol, lookup LookupNetIPFunc) ([][]string, error) {
+	if protocol != "" && protocol != IPProtocolAuto {
+		return dialGroups(ctx, addr, protocol, lookup)
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	if ip, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+		return [][]string{{net.JoinHostPort(ip.String(), port)}}, nil
+	}
+	if lookup == nil {
+		return [][]string{{addr}}, nil
+	}
+	addrs, err := lookup(ctx, "ip", host)
+	if err != nil {
+		return nil, fmt.Errorf("resolve %s: %w", host, err)
+	}
+	if len(addrs) == 0 {
+		return nil, fmt.Errorf("no addresses for %s", host)
+	}
+	group := make([]string, 0, len(addrs))
+	for _, ip := range addrs {
+		group = append(group, net.JoinHostPort(ip.Unmap().String(), port))
+	}
+	return [][]string{group}, nil
+}
+
+func dialGroups(ctx context.Context, addr string, protocol IPProtocol, lookup LookupNetIPFunc) ([][]string, error) {
 	switch protocol {
 	case "", IPProtocolAuto:
 		return [][]string{{addr}}, nil

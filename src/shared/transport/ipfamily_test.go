@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func fakeLookup(addrs ...string) lookupNetIPFunc {
+func fakeLookup(addrs ...string) LookupNetIPFunc {
 	return func(context.Context, string, string) ([]netip.Addr, error) {
 		out := make([]netip.Addr, 0, len(addrs))
 		for _, s := range addrs {
@@ -43,6 +43,42 @@ func TestParseIPProtocol(t *testing.T) {
 	}
 	if _, err := ParseIPProtocol("ipv5"); err == nil {
 		t.Fatal("expected invalid ip_protocol to be rejected")
+	}
+}
+
+func TestDialGroupsWithLookup(t *testing.T) {
+	groups, err := DialGroupsWithLookup(context.Background(), "relay.example.com:2079",
+		IPProtocolIPv4, fakeLookup("192.0.2.10"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{net.JoinHostPort("192.0.2.10", "2079")}}
+	if !reflect.DeepEqual(groups, want) {
+		t.Fatalf("groups = %v, want %v", groups, want)
+	}
+}
+
+func TestDialGroupsWithLookupAutoResolves(t *testing.T) {
+	groups, err := DialGroupsWithLookup(context.Background(), "relay.example.com:2079",
+		IPProtocolAuto, fakeLookup("192.0.2.10", "2001:db8::10"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{
+		net.JoinHostPort("192.0.2.10", "2079"),
+		net.JoinHostPort("2001:db8::10", "2079"),
+	}}
+	if !reflect.DeepEqual(groups, want) {
+		t.Fatalf("groups = %v, want %v", groups, want)
+	}
+
+	// A literal must still bypass the resolver in auto mode.
+	literal, err := DialGroupsWithLookup(context.Background(), "192.0.2.10:2079",
+		IPProtocolAuto, func(context.Context, string, string) ([]netip.Addr, error) {
+			return nil, errors.New("resolver must not be called for a literal")
+		})
+	if err != nil || !reflect.DeepEqual(literal, [][]string{{"192.0.2.10:2079"}}) {
+		t.Fatalf("literal groups = %v, err = %v", literal, err)
 	}
 }
 

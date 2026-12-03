@@ -377,6 +377,19 @@ def commander_help() -> str:
         "  python builder.py commander --server-cert PATH [options]",
         H("COMMON OPTIONS"),
         _options(_common_rows()),
+        H("DNS OPTIONS (build-time)"),
+        _options([
+            ("--dns LIST",
+             "Plaintext resolvers for relay hostnames, \"1.1.1.1,8.8.8.8\". Default: system DNS."),
+            ("--doh LIST",
+             "DNS-over-HTTPS URLs. Mutually exclusive with --dns."),
+            ("--dns-timeout SEC",
+             "Per-resolver timeout. Default: 5."),
+            ("--allow-dns-fallback",
+             "After every configured resolver fails, try system DNS. Default: off."),
+        ], width=20),
+        para("Android/Termux: Go's resolver cannot use Android's netd; build with --dns or --doh "
+             "so relay hostnames resolve. Without it, use IP literals in the commander TOML."),
         H("RUNTIME CONFIGURATION"),
         para("servers, the commander password, the default shell and MCP mode come from "
              "she11_commander.toml or CLI flags. The certificate is the only build-time input."),
@@ -469,17 +482,19 @@ def check_artifact(path: pathlib.Path) -> None:
 
 
 def describe_injection(role, args):
+    resolver = "system DNS"
+    if args.dns:
+        resolver = "plain " + args.dns
+    elif args.doh:
+        resolver = "DoH"
+    if resolver != "system DNS" and getattr(args, "dns_allow_fallback", False):
+        resolver += " + system fallback"
     if role == "client":
         relays = []
         for label, value in (("udp", args.udp_server_list), ("tcp", args.tcp_server_list)):
             count = len([x for x in value.split(",") if x.strip()]) if value else 0
             if count:
                 relays.append(f"{count} {label}")
-        resolver = "system DNS"
-        if args.dns:
-            resolver = "plain " + args.dns
-        elif args.doh:
-            resolver = "DoH"
         row("magic", f"set ({len(args.magic)} chars)")
         row("relays", ", ".join(relays))
         row("resolver", resolver)
@@ -487,6 +502,7 @@ def describe_injection(role, args):
         row("shell cap", str(args.max_shell) if args.max_shell else "unlimited")
     else:
         row("cert", args.server_cert)
+        row("resolver", resolver)
 
 
 def _template_problems(role, data) -> list:
@@ -560,6 +576,9 @@ def install_config(template: pathlib.Path, directory: pathlib.Path):
 
 def build(args):
     role = args.command
+    if getattr(args, "dns", "") and getattr(args, "doh", ""):
+        die(f"{role}: --dns and --doh are mutually exclusive",
+            f"hint: python builder.py {role} -h")
     if role == "client":
         if not args.magic or len(args.magic) < 16:
             die("client: --magic is required (>=16 chars)",
@@ -569,9 +588,6 @@ def build(args):
                 "hint: python builder.py client -h")
         if not args.ip_protocol:
             die("client: --ip-protocol is required",
-                "hint: python builder.py client -h")
-        if args.dns and args.doh:
-            die("client: --dns and --doh are mutually exclusive",
                 "hint: python builder.py client -h")
     if role in ("client", "commander"):
         if not args.server_cert:
@@ -600,7 +616,14 @@ def build(args):
         if args.allow_dns_fallback:
             gen_args.append("--dns-allow-fallback")
     elif gen_args is not None:
-        gen_args += ["--mutex", args.mutex or ""]
+        gen_args += [
+            "--mutex", args.mutex or "",
+            "--dns", args.dns or "",
+            "--doh", args.doh or "",
+            "--dns-timeout", str(args.dns_timeout),
+        ]
+        if args.allow_dns_fallback:
+            gen_args.append("--dns-allow-fallback")
 
     target_path = output_path(role, args.target, args.arch, args.debug, args.out)
     write_config = bool(getattr(args, "gen_config", False)) and role in CONFIG_TEMPLATES
@@ -735,6 +758,10 @@ def main():
     pm = sub.add_parser("commander")
     attach_help(pm, commander_help())
     add_common(pm)
+    pm.add_argument("--dns", default="")
+    pm.add_argument("--doh", default="")
+    pm.add_argument("--dns-timeout", type=int, default=5)
+    pm.add_argument("--allow-dns-fallback", action="store_true")
     pm.set_defaults(func=build)
 
     pg = sub.add_parser("gencert")

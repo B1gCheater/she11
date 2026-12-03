@@ -21,6 +21,22 @@ func requireLoopback(t *testing.T, ips ...[]net.IP) {
 	t.Fatal("system DNS returned no localhost loopback address")
 }
 
+func TestLookupNetIPAdaptsLookup(t *testing.T) {
+	r := &Resolver{Timeout: 2 * time.Second}
+	addrs, err := r.LookupNetIP(context.Background(), "ip", "localhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(addrs) == 0 {
+		t.Fatal("no addresses returned")
+	}
+	for _, a := range addrs {
+		if !a.IsLoopback() {
+			t.Fatalf("unexpected non-loopback address: %s", a)
+		}
+	}
+}
+
 func TestSystemDNSIsDefaultWithoutCustomResolvers(t *testing.T) {
 	r := &Resolver{Timeout: 2 * time.Second} // fallback intentionally disabled
 	v4, v6, err := r.Lookup(context.Background(), "localhost")
