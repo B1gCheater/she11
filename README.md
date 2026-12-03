@@ -18,7 +18,8 @@ The commander connects to configured relays and drives registered devices throug
 
 ## Capabilities
 
-- **AI-native control**: a built-in MCP server (JSON-RPC 2.0, stdio or loopback HTTP) exposing 7 tools — `check_server`, `list_client`, `exec`, `start_shell`, `shell_write`, `shell_read`, `shell_close`. All results carry `structuredContent`.
+- **AI-native control**: a built-in MCP server (JSON-RPC 2.0, stdio or loopback HTTP) exposing 9 tools — `check_server`, `list_client`, `exec`, `start_shell`, `shell_write`, `shell_read`, `shell_close`, `file_get`, `file_put`. All results carry `structuredContent`.
+- **Relay-streamed file transfer**: `commander download` / `commander upload` move a single file or a whole directory. Directories are streamed as a tar container and extracted while they arrive; `--compress zstd|gzip` is optional. Every transfer is SHA-256 verified and committed atomically, with `--overwrite` merging into an existing destination.
 - **One-shot exec**: stateless command execution in a fresh process, with real stdout/stderr separation (`exec_pipe`), optional `cwd`/`env`, forced PTY, output budgets, and explicit retry semantics.
 - **Persistent interactive sessions**: PTY shells with incremental reads, raw byte input, Ctrl-C, and shell-integration completion markers.
 - **Human CLI**: relay health probe, merged fleet roster, one-shot exec, and interactive shells with aligned pipe-separated tables.
@@ -26,6 +27,21 @@ The commander connects to configured relays and drives registered devices throug
 - **Honest failure model**: tool errors, execution state, and process exit codes are reported independently. Only `not_started` is safe to retry.
 
 Full tool reference, error vocabulary, and verified integration notes: [`doc/she11_commander_skill.md`](doc/she11_commander_skill.md).
+
+## File transfer
+
+```powershell
+# Pull a remote file (LOCAL defaults to the remote base name)
+./commander download <client-id> /var/log/app.log ./app.log
+
+# Pull a directory, compressed on the wire
+./commander download --compress zstd <client-id> /var/log ./logs
+
+# Push a directory: the remote path becomes the directory name
+./commander upload --compress zstd --overwrite <client-id> ./build /opt/app/release
+```
+
+A directory is always a tar stream (archiving gives the stream file boundaries); compression is optional. Transfers are integrity-checked end to end with SHA-256 and committed with a temporary file + rename. `--overwrite` merges files and never deletes destination-only files. Limits and defaults live in `[transfer]` in `she11_commander.toml`.
 
 ## Build
 

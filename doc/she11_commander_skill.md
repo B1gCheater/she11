@@ -118,6 +118,8 @@ If any step behaves differently, check the binary/build version before changing 
 | `shell_write` | Write **raw bytes** to a session (no auto-Enter) | may trigger command execution |
 | `shell_read` | Incremental read of new output (until quiet) | consumes buffer |
 | `shell_close` | Close session and terminate process tree | ends process |
+| `file_get` | Download a file or directory from a client (relay-streamed) | writes on the commander host |
+| `file_put` | Upload a file or directory to a client | writes on the target |
 
 Calls use `{"jsonrpc":"2.0","id":N,"method":"tools/call","params":{"name":"<tool>","arguments":{...}}}`.
 
@@ -268,6 +270,16 @@ Output: `closed`, `session_id`, `exit_code` (null when unknown), `error_code` (`
 
 Observed: closing an active shell can return `closed=true` with a non-zero `exit_code` (forced termination). Judge success by `closed`.
 
+### 7.8 `file_get` — download a file or directory
+
+Arguments: `client_id` and `remote_path` required; `local_path` optional (a fresh temporary directory is used when omitted); `compress` = `none|zstd|gzip`; `overwrite` (default false); `max_size` in bytes (0 = config).
+
+A directory is streamed as a tar container and extracted while it arrives. The receiver computes SHA-256 over the wire payload and only renames the destination into place after the trailer validates, so a corrupted transfer never appears as a successful file. Output fields: `ok`, `direction`, `client_id`, `source`, `destination`, `kind`, `bytes`, `files`, `wire_bytes`, `sha256`, `duration_ms`. Every byte traverses the relay; there is no peer-to-peer path.
+
+### 7.9 `file_put` — upload a file or directory
+
+Arguments: `client_id`, `local_path` (on the commander host) and `remote_path` (on the target) required; `compress`, `overwrite`, `max_size` as above. A directory is always archived as tar; `remote_path` becomes the directory name and the source contents are placed directly inside it. `overwrite=false` refuses an existing destination; `overwrite=true` merges, overwriting same-path files but never deleting destination-only files.
+
 ## 8. Standard workflows
 
 ### One-shot exec
@@ -356,6 +368,8 @@ she11_commander --check-server [PASS:ADDR,...]        probe relay health
 she11_commander --list-client [PASS:ADDR,...]         list clients (merged view)
 she11_commander --start-shell TARGET [--shell-type TYPE] [--server PASS:ADDR,...] [--tcp|--udp]
 she11_commander --exec TARGET -- CMD                   one-shot command
+she11_commander download [--compress none|zstd|gzip] [--overwrite] [--max-size N] ID REMOTE [LOCAL]
+she11_commander upload   [--compress none|zstd|gzip] [--overwrite] [--max-size N] ID LOCAL REMOTE
 she11_commander --mcp {stdio|http} [--mcp-listen ADDR] [--mcp-token TOKEN]
 ```
 
@@ -373,4 +387,4 @@ python builder.py commander --target windows -a amd64 --server-cert config/serve
 
 Roles: `client`, `server`, `commander` (each takes `--target`/`-a`/`-o`; client builds additionally embed fleet magic and relay addresses via genconfig).
 
-This document targets the 2026-10-24 commander build (7 tools + `structuredContent` + `exec_pipe`), with the 2026-11-19 CLI table output for `--check-server`/`--list-client`. If a newer binary behaves differently, re-check `tools/list` schemas and the project source — the source is authoritative over this document.
+This document targets the 2026-12-03 commander build (9 tools + `structuredContent` + `exec_pipe` + relay-streamed file transfer), with the 2026-11-19 CLI table output for `--check-server`/`--list-client`. If a newer binary behaves differently, re-check `tools/list` schemas and the project source — the source is authoritative over this document.
