@@ -10,41 +10,39 @@ import (
 	"she11/src/shared/configpath"
 )
 
-const usage = `she11_server — public relay: client registry + auth + byte splicing
-               never dials out, never runs commands
+const usage = `A relay server for command and control: client ---> server <--- commander
 
 usage:
-  she11_server [-c CONFIG] [options]
-  she11_server -h
+  server [-c CONFIG] [options]
+  server -h
 
 config:
-  -c, --config PATH          toml config path. If given, ALL other options are
-                             ignored. (default lookup: ./she11_server.toml)
-listen — client plane:
-  --tcp-client-listen LIST   "0.0.0.0:1337,6666,127.0.0.1:888"  comma list
-  --udp-client-listen LIST   "[::]:6666,2077"  (QUIC)
-  bare port = dual-stack all NICs; port REQUIRED
-listen — commander plane:
-  --tcp-commander-listen LIST   same rules
-  --udp-commander-listen LIST   same rules
-tls (both REQUIRED, no plaintext mode):
-  --cert PATH                server certificate file
-  --key  PATH                server private key file
+  -c, --config PATH              toml config path. If given, ALL other options are
+                                 ignored. (default lookup: ./she11_server.toml)
+listen — client:
+  --tcp-client-listen LIST       "0.0.0.0:1337,666,127.0.0.1:8888"
+  --udp-client-listen LIST       "[::]:6666,2077"
+listen — commander:
+  --tcp-commander-listen LIST    "0.0.0.0:1337,666,127.0.0.1:8888"
+  --udp-commander-listen LIST    "[::]:6666,2077"
+tls:
+  --cert PATH                    server certificate file
+  --key  PATH                    server private key file
 auth:
-  --magic-list LIST          accepted fleet magics "m1,m2" (REQUIRED)
-  --commander-password STR   operator password (REQUIRED)
-  --max-wrong "N,SEC"        wrong attempts,ban seconds (default 3,60)
+  --magic-list LIST              accepted fleet magics "m1,m2" (REQUIRED)
+  --commander-password STR       operator password (REQUIRED)
+  --max-wrong "N,SEC"            wrong attempts,ban seconds (default 3,60)
 limits:
-  --max-commander N          concurrent commanders (default: unlimited)
-  --max-clients N            registered clients (default: 2000)
-  --max-sessions-total N     relay sessions (default: 0 = unlimited)
-  --open-shell-timeout SEC   OPEN -> ACCEPT wait (default: 5)
+  --max-commander N              concurrent commanders (default: unlimited)
+  --max-clients N                registered clients (default: 2000)
+  --max-sessions-total N         relay sessions (default: 0 = unlimited)
+  --open-shell-timeout SEC       OPEN -> ACCEPT wait (default: 5)
 logging:
-  --log-folder DIR           shell_dump/ + connection/ (default: none)
-  --log-level LVL            info|debug|warn|error (default: info)
+  --log-folder DIR               shell_dump/ + connection/ (default: none)
+  --log-level LVL                info|debug|warn|error (default: info)
 identity:
   --server-name NAME
-  --public-addr ADDR         what commanders should dial
+  --public-addr ADDR             what commanders should dial
 misc:
   -h, --help
 `

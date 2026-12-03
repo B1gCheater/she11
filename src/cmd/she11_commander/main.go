@@ -14,15 +14,14 @@ import (
 // mutexName is injected at build time by builder.py (--mutex).
 var mutexName string
 
-const usage = `she11_commander — operator console: list, probe, interactive shell, MCP mode
-                  pure outbound client, never accepts inbound connections
+const usage = `commander — operator console
 
 usage:
-  she11_commander [-c CONFIG] [options]
-  she11_commander [-c CONFIG] <command> [command options]
+  commander [-c CONFIG] [options]
+  commander [-c CONFIG] <command> [command options]
 
 config:
-  -c, --config PATH          (default lookup: ./she11_commander.toml, portable)
+  -c, --config PATH          (default lookup: ./she11_commander.toml)
 
 global options:
   -j, --json                 machine-readable output
@@ -31,20 +30,20 @@ global options:
 
 commands:
   --check-server [PASS:ADDR,...]     probe server health
-  --list-client [PASS:ADDR,...]      list clients (merged view)
-  --start-shell TARGET               interactive shell
-      --shell-type TYPE              pwsh|powershell|cmd|fish|zsh|bash|sh|default
-      --server PASS:ADDR,...         servers to use (config fallback)
-      --tcp | --udp                  force transport
-  --exec TARGET -- CMD               one-shot command
-  --mcp {stdio|http}                 MCP server mode (stdio recommended)
+  --list-client [PASS:ADDR,...]      list clients
+  --start-shell ID                   interactive shell
+  --shell-type TYPE                  pwsh|powershell|cmd|fish|zsh|bash|sh|default
+  --server PASS:ADDR,...             servers to use 
+  --tcp | --udp                      force transport
+  --exec TARGET CMD                  one-shot command
+  --mcp {stdio|http}                 MCP server mode
 
 examples:
-  she11_commander --check-server
-  she11_commander --list-client "Str0ng:hk.example.com:2079"
-  she11_commander --start-shell k7f2qm
-  she11_commander --exec k7f2qm -- "df -h"
-  she11_commander --mcp stdio
+  commander --check-server
+  commander --list-client "password:server.example.com:2077"
+  commander --start-shell onccspco
+  commander --exec onccspco "whoami"
+  commander --mcp stdio
 `
 
 func main() {
