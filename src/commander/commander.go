@@ -689,6 +689,17 @@ func waitFor(ctl *frame.Control, types ...string) (*proto.Envelope, error) {
 
 // openSession performs OPEN and waits for the paired data stream.
 func (c *Commander) openSession(lc *liveConn, o proto.Open) (transport.Stream, string, error) {
+	stm, res, err := c.openSessionResult(lc, o)
+	if err != nil {
+		return nil, "", err
+	}
+	return stm, res.SessionID, nil
+}
+
+// openSessionResult is openSession plus the OPEN_RESULT metadata. File
+// transfers need the resolved kind/size that the client reports in
+// session_accept; terminal sessions simply ignore the extra fields.
+func (c *Commander) openSessionResult(lc *liveConn, o proto.Open) (transport.Stream, *proto.OpenResult, error) {
 	// Each session uses its own commander connection. Accept exactly one
 	// paired stream and let cancellation close any stream that arrives late.
 	streamCh := make(chan struct {
@@ -734,35 +745,35 @@ func (c *Commander) openSession(lc *liveConn, o proto.Open) (transport.Stream, s
 	}()
 
 	if err := lc.ctl.Send(proto.TOpen, o); err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 	env, err := waitFor(lc.ctl, proto.TOpenResult)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 	res, err := proto.Decode[proto.OpenResult](env)
 	if err != nil {
-		return nil, "", fmt.Errorf("invalid open_result: %w", err)
+		return nil, nil, fmt.Errorf("invalid open_result: %w", err)
 	}
 	if !res.OK {
-		return nil, "", &openError{code: res.Code, reason: res.Reason}
+		return nil, nil, &openError{code: res.Code, reason: res.Reason}
 	}
 	if len(res.SessionID) != 8 {
-		return nil, "", fmt.Errorf("invalid session id in open_result")
+		return nil, nil, fmt.Errorf("invalid session id in open_result")
 	}
 	// wait for the data stream
 	select {
 	case p := <-streamCh:
 		if p.err != nil {
-			return nil, "", fmt.Errorf("accept session stream: %w", p.err)
+			return nil, nil, fmt.Errorf("accept session stream: %w", p.err)
 		}
 		if p.sid == res.SessionID {
-			return p.stm, res.SessionID, nil
+			return p.stm, &res, nil
 		}
 		_ = p.stm.Close()
-		return nil, "", fmt.Errorf("session stream mismatch (%s != %s)", p.sid, res.SessionID)
+		return nil, nil, fmt.Errorf("session stream mismatch (%s != %s)", p.sid, res.SessionID)
 	case <-ctx.Done():
-		return nil, "", fmt.Errorf("timeout waiting for session stream")
+		return nil, nil, fmt.Errorf("timeout waiting for session stream")
 	}
 }
 

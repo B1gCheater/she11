@@ -2,10 +2,13 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"she11/src/commander"
 	"she11/src/shared/lock"
@@ -40,6 +43,10 @@ commands:
   --exec TARGET CMD                  one-shot command
   --mcp {stdio|http}                 MCP server mode
 
+subcommands:
+  download [options] ID REMOTE [LOCAL]   pull a file or directory
+  upload   [options] ID LOCAL REMOTE     push a file or directory
+
 examples:
   commander --check-server
   commander --list-client "password:server.example.com:2077"
@@ -49,6 +56,10 @@ examples:
 `
 
 func main() {
+	if name, idx := findTransferSubcommand(os.Args[1:]); name != "" {
+		argv := append(append([]string{}, os.Args[1:1+idx]...), os.Args[2+idx:]...)
+		os.Exit(runTransferCommand(name, argv))
+	}
 	fs := flag.NewFlagSet("she11_commander", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 
@@ -241,4 +252,249 @@ func firstNonEmpty(a ...string) string {
 		}
 	}
 	return ""
+}
+
+// transferUsage is the help for one file-transfer subcommand.
+func transferUsage(kind string) string {
+	if kind == "upload" {
+		return `upload — push a local file or directory to a client
+
+usage:
+  commander upload [options] ID LOCAL REMOTE
+
+LOCAL may be a file or a directory. A directory is always streamed as a tar
+container (archiving gives a byte stream file boundaries); REMOTE becomes the
+directory name on the client, and its contents are placed directly inside it.
+
+options:
+  --compress none|zstd|gzip   compress the stream (default: config/none)
+  --overwrite                 overwrite existing destination files (merge)
+  --max-size BYTES            size limit, 0 = unlimited (default: config)
+  -c, --config PATH           config file
+  -j, --json                  machine-readable result
+  --timeout SEC               connect/handshake timeout
+  --ip-protocol MODE          auto|ipv4|ipv6|prefer-ipv4|prefer-ipv6
+  --tcp | --udp               force transport
+  --server PASS:ADDR,...      servers to use (config fallback)
+  -h, --help
+`
+	}
+	return `download — pull a file or directory from a client
+
+usage:
+  commander download [options] ID REMOTE [LOCAL]
+
+LOCAL defaults to the base name of REMOTE. A remote directory is streamed as a
+tar container and extracted while it arrives.
+
+options:
+  --compress none|zstd|gzip   compress the stream (default: config/none)
+  --overwrite                 overwrite existing destination files (merge)
+  --max-size BYTES            size limit, 0 = unlimited (default: config)
+  -c, --config PATH           config file
+  -j, --json                  machine-readable result
+  --timeout SEC               connect/handshake timeout
+  --ip-protocol MODE          auto|ipv4|ipv6|prefer-ipv4|prefer-ipv6
+  --tcp | --udp               force transport
+  --server PASS:ADDR,...      servers to use (config fallback)
+  -h, --help
+`
+}
+
+// runTransferCommand parses and runs download/upload. Flags may appear before
+// or after the positional arguments: the standard flag package stops at the
+// first positional, so the trailing ones are scanned out of fs.Args().
+func runTransferCommand(kind string, argv []string) int {
+	fs := flag.NewFlagSet(kind, flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+
+	var (
+		configPath string
+		jsonOut    bool
+		timeoutSec int
+		ipProtocol string
+		serverArgs string
+		compress   string
+		overwrite  bool
+		maxSize    int64
+		help       bool
+		forceTCP   bool
+		forceUDP   bool
+	)
+	fs.StringVar(&configPath, "c", "", "")
+	fs.StringVar(&configPath, "config", "", "")
+	fs.BoolVar(&jsonOut, "j", false, "")
+	fs.BoolVar(&jsonOut, "json", false, "")
+	fs.IntVar(&timeoutSec, "timeout", 0, "")
+	fs.StringVar(&ipProtocol, "ip-protocol", "", "")
+	fs.StringVar(&serverArgs, "server", "", "")
+	fs.StringVar(&compress, "compress", "", "")
+	fs.BoolVar(&overwrite, "overwrite", false, "")
+	fs.Int64Var(&maxSize, "max-size", 0, "")
+	fs.BoolVar(&help, "h", false, "")
+	fs.BoolVar(&help, "help", false, "")
+	fs.BoolVar(&forceTCP, "tcp", false, "")
+	fs.BoolVar(&forceUDP, "udp", false, "")
+
+	if err := fs.Parse(argv); err != nil {
+		return 2
+	}
+	if help {
+		fmt.Print(transferUsage(kind))
+		return 0
+	}
+	// Ctrl-C/SIGTERM cancels the transfer gracefully: the stream and its
+	// connection are closed, the receiver cleans up its temp file, and the
+	// process exits 130 without waiting for the QUIC idle timeout.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if forceTCP && forceUDP {
+		fmt.Fprintln(os.Stderr, "--tcp and --udp are mutually exclusive")
+		return 2
+	}
+	forceProto := ""
+	if forceTCP {
+		forceProto = "tcp"
+	}
+	if forceUDP {
+		forceProto = "udp"
+	}
+
+	// Pick up transfer flags that followed the positional arguments.
+	pos := make([]string, 0, len(fs.Args()))
+	rest := fs.Args()
+	for i := 0; i < len(rest); i++ {
+		switch rest[i] {
+		case "--":
+			pos = append(pos, rest[i+1:]...)
+			i = len(rest)
+		case "--overwrite":
+			overwrite = true
+		case "--compress":
+			if i+1 >= len(rest) {
+				fmt.Fprintln(os.Stderr, "--compress requires a value")
+				return 2
+			}
+			i++
+			compress = rest[i]
+		case "--max-size":
+			if i+1 >= len(rest) {
+				fmt.Fprintln(os.Stderr, "--max-size requires a value")
+				return 2
+			}
+			i++
+			if _, err := fmt.Sscan(rest[i], &maxSize); err != nil || maxSize < 0 {
+				fmt.Fprintln(os.Stderr, "--max-size must be a non-negative integer")
+				return 2
+			}
+		case "-j", "--json":
+			jsonOut = true
+		default:
+			pos = append(pos, rest[i])
+		}
+	}
+
+	var target, local, remote string
+	switch kind {
+	case "download":
+		if len(pos) < 2 || len(pos) > 3 {
+			fmt.Fprintln(os.Stderr, "usage: commander download [options] ID REMOTE [LOCAL]")
+			return 2
+		}
+		target, remote = pos[0], pos[1]
+		if len(pos) == 3 {
+			local = pos[2]
+		}
+	case "upload":
+		if len(pos) != 3 {
+			fmt.Fprintln(os.Stderr, "usage: commander upload [options] ID LOCAL REMOTE")
+			return 2
+		}
+		target, local, remote = pos[0], pos[1], pos[2]
+	}
+
+	cfgPath := configPath
+	if cfgPath == "" {
+		cfgPath = commander.DefaultConfigPath()
+	}
+	var cfg commander.Config
+	if cfgPath != "" {
+		c, err := commander.LoadTOML(cfgPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+		cfg = *c
+	}
+	if timeoutSec > 0 {
+		cfg.General.Timeout = timeoutSec
+	}
+	if ipProtocol != "" {
+		cfg.General.IPProtocol = ipProtocol
+	}
+	cfg.Defaults()
+	if err := cfg.Validate(); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+	c, err := commander.New(cfg)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+	servers := c.ResolveServers(parseInlineServers(serverArgs))
+	opts := commander.TransferOptions{
+		Compress:  compress,
+		Overwrite: overwrite,
+		MaxSize:   maxSize,
+		JSON:      jsonOut,
+		Context:   ctx,
+		ProtoKind: forceProto,
+	}
+	if kind == "download" {
+		return c.Download(servers, target, remote, local, opts)
+	}
+	return c.Upload(servers, target, local, remote, opts)
+}
+
+func parseInlineServers(s string) []string {
+	if s == "" {
+		return nil
+	}
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// findTransferSubcommand locates download/upload even when global flags appear
+// before it. Flag values are skipped so a password like "upload" cannot be
+// mistaken for the subcommand.
+func findTransferSubcommand(args []string) (string, int) {
+	takesValue := map[string]bool{
+		"-c": true, "--config": true, "--timeout": true, "--ip-protocol": true,
+		"--server": true, "--shell-type": true, "--mcp": true, "--mcp-listen": true,
+		"--mcp-token": true, "--start-shell": true, "--compress": true, "--max-size": true,
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return "", -1
+		}
+		if a == "download" || a == "upload" {
+			return a, i
+		}
+		if strings.HasPrefix(a, "-") {
+			if strings.ContainsRune(a, '=') {
+				continue
+			}
+			if takesValue[a] {
+				i++
+			}
+		}
+	}
+	return "", -1
 }

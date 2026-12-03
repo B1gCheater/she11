@@ -70,6 +70,19 @@ password = "CHANGE-ME-commander-password"
 # password = "CHANGE-ME-commander-password"
 
 # -----------------------------------------------------------------------------
+# TRANSFER - defaults for the download/upload subcommands and file_get/file_put.
+#
+# A directory is always streamed as a tar container: archiving is what gives a
+# byte stream file boundaries. compression is separate and optional.
+# -----------------------------------------------------------------------------
+[transfer]
+compress     = "none"    # none | zstd | gzip
+idle_timeout = 300       # seconds without bytes before aborting
+max_size     = 0         # receiver cap in bytes; 0 = unlimited
+preserve     = true      # keep mode + mtime
+symlinks     = "skip"    # skip | keep
+
+# -----------------------------------------------------------------------------
 # MCP - how AI clients reach this commander.
 #
 #   off   : plain CLI only.

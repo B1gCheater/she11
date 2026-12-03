@@ -5,6 +5,7 @@ package commander
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -192,7 +194,24 @@ func (c *Commander) mcpHTTPHandler(token string) http.Handler {
 			_ = json.NewEncoder(w).Encode(invalid)
 			return
 		}
-		resp := c.mcpHandle(req)
+		if len(req.ID) == 0 {
+			if req.Method == "notifications/cancelled" {
+				mcpCancelRequest(req.Params)
+			}
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		ctx, cancel, ok := mcpBeginRequest(r.Context(), req)
+		if !ok {
+			mcpHTTPError(w, http.StatusBadRequest, -32600, "request id already in flight")
+			return
+		}
+		defer mcpEndRequest(req, cancel)
+		resp := c.mcpHandleContext(ctx, req)
+		if ctx.Err() != nil {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
 		if resp == nil {
 			w.WriteHeader(http.StatusAccepted)
 			return
@@ -253,29 +272,86 @@ func mcpDecodeRequest(raw []byte) (*rpcRequest, *rpcResponse) {
 func (c *Commander) mcpServe(r io.Reader, w io.Writer) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
+
+	// Responses may arrive out of order (one goroutine per request) and two
+	// writers must never interleave a JSON line.
+	var writeMu sync.Mutex
+	write := func(resp *rpcResponse) bool {
+		if resp == nil {
+			return true
+		}
+		b, err := json.Marshal(resp)
+		if err != nil {
+			return true
+		}
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if _, err := w.Write(append(b, '\n')); err != nil {
+			return false
+		}
+		if f, ok := w.(interface{ Flush() }); ok {
+			f.Flush()
+		}
+		return true
+	}
+
+	var wg sync.WaitGroup
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
 			continue
 		}
-		req, resp := mcpDecodeRequest(line)
-		if resp == nil {
-			resp = c.mcpHandle(req)
-		}
-		if resp == nil { // notification, no reply
+		req, invalid := mcpDecodeRequest(line)
+		if invalid != nil {
+			write(invalid)
 			continue
 		}
-		b, err := json.Marshal(resp)
-		if err != nil {
+		if len(req.ID) == 0 {
+			// Cancellation must be handled by the read loop itself; that is
+			// why tool calls run in goroutines instead of blocking this scan.
+			if req.Method == "notifications/cancelled" {
+				mcpCancelRequest(req.Params)
+			}
 			continue
 		}
-		if _, err := w.Write(append(b, '\n')); err != nil {
-			return
+		ctx, cancel, ok := mcpBeginRequest(context.Background(), req)
+		if !ok {
+			write(mcpRPCError(req.ID, -32600, "request id already in flight"))
+			continue
 		}
-		if f, ok := w.(interface{ Flush() }); ok {
-			f.Flush()
+		wg.Add(1)
+		go func(req *rpcRequest, ctx context.Context, cancel context.CancelFunc) {
+			defer wg.Done()
+			defer mcpEndRequest(req, cancel)
+			resp := c.mcpHandleContext(ctx, req)
+			if ctx.Err() != nil {
+				// MCP: a cancelled request gets no response.
+				return
+			}
+			write(resp)
+		}(req, ctx, cancel)
+	}
+
+	// stdin closed: let quick requests finish, then abort anything still long
+	// running so the process can exit and temp files are cleaned up.
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		mcpInflight.Lock()
+		for _, cancel := range mcpInflight.m {
+			cancel()
+		}
+		mcpInflight.Unlock()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			// Hard stop: the process is exiting, so a stuck transport
+			// goroutine must not keep stdin shutdown hanging forever.
 		}
 	}
+
 	// A scanner stops silently on a read error or on a line longer than the
 	// 1 MiB buffer. Report it on stderr: stdout is the JSON-RPC channel and
 	// writing diagnostics there would corrupt the protocol stream.
@@ -284,9 +360,78 @@ func (c *Commander) mcpServe(r io.Reader, w io.Writer) {
 	}
 }
 
+// mcpInflight tracks cancellable JSON-RPC request ids. A stdio session has a
+// single client and HTTP mode is loopback/single-user, so one process-wide map
+// is enough; the id is the raw JSON token, matching notifications/cancelled.
+var mcpInflight = struct {
+	sync.Mutex
+	m map[string]context.CancelFunc
+}{m: map[string]context.CancelFunc{}}
+
+func mcpBeginRequest(parent context.Context, req *rpcRequest) (context.Context, context.CancelFunc, bool) {
+	ctx, cancel := context.WithCancel(parent)
+	key := string(req.ID)
+	mcpInflight.Lock()
+	defer mcpInflight.Unlock()
+	if _, exists := mcpInflight.m[key]; exists {
+		cancel()
+		return nil, nil, false
+	}
+	mcpInflight.m[key] = cancel
+	return ctx, cancel, true
+}
+
+func mcpEndRequest(req *rpcRequest, cancel context.CancelFunc) {
+	key := string(req.ID)
+	mcpInflight.Lock()
+	delete(mcpInflight.m, key)
+	mcpInflight.Unlock()
+	cancel()
+}
+
+func mcpCancelRequest(params json.RawMessage) {
+	var p struct {
+		RequestID json.RawMessage `json:"requestId"`
+		Reason    string          `json:"reason"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || len(p.RequestID) == 0 {
+		return
+	}
+	key := string(p.RequestID)
+	mcpInflight.Lock()
+	cancel := mcpInflight.m[key]
+	mcpInflight.Unlock()
+	if cancel == nil {
+		return
+	}
+	if p.Reason != "" {
+		fmt.Fprintf(os.Stderr, "mcp: cancel %s: %s\n", key, p.Reason)
+	}
+	cancel()
+}
+
 const (
 	mcpProtocolVersion = "2025-06-18"
 )
+
+var fileTransferOutputSchema = map[string]interface{}{
+	"type": "object",
+	"properties": map[string]interface{}{
+		"ok":          map[string]interface{}{"type": "boolean"},
+		"direction":   map[string]interface{}{"type": "string", "enum": []string{"download", "upload"}},
+		"client_id":   map[string]interface{}{"type": "string"},
+		"source":      map[string]interface{}{"type": "string"},
+		"destination": map[string]interface{}{"type": "string"},
+		"kind":        map[string]interface{}{"type": "string", "enum": []string{"file", "dir", ""}},
+		"bytes":       map[string]interface{}{"type": "integer"},
+		"files":       map[string]interface{}{"type": "integer"},
+		"wire_bytes":  map[string]interface{}{"type": "integer"},
+		"sha256":      map[string]interface{}{"type": "string"},
+		"wire_sha256": map[string]interface{}{"type": "string"},
+		"duration_ms": map[string]interface{}{"type": "integer"},
+	},
+	"required": []string{"ok", "direction", "client_id", "source", "destination", "kind", "bytes", "files", "wire_bytes", "sha256", "duration_ms"},
+}
 
 var mcpTools = []map[string]interface{}{
 	{
@@ -396,6 +541,40 @@ var mcpTools = []map[string]interface{}{
 				"description": "true forces the legacy PTY backend, which merges stdout/stderr and reports both channel fields as null. Useful for programs that require a console."},
 		}, "required": []string{"client_id", "command"}},
 		"outputSchema": execOutputSchema,
+	},
+	{
+		"name": "file_get",
+		"description": "Download a file or directory from a client to the commander host. " +
+			"A directory is streamed as a tar container and extracted while it arrives; a single file is copied raw. " +
+			"Integrity is always verified with SHA-256 before the destination is committed. " +
+			"Every byte travels through the relay (there is no peer-to-peer path), so the server can see file contents. " +
+			"Omit local_path to receive into a new temporary directory and use the returned destination path.",
+		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+			"client_id":   map[string]interface{}{"type": "string", "description": "Client id: full value, or a unique prefix across the merged fleet."},
+			"remote_path": map[string]interface{}{"type": "string", "description": "Absolute or client-relative path of the file or directory to read."},
+			"local_path":  map[string]interface{}{"type": "string", "description": "Destination on the commander host. Omit to use a fresh temporary directory."},
+			"compress":    map[string]interface{}{"type": "string", "enum": []string{"none", "zstd", "gzip"}, "description": "Stream compression. Defaults to the commander configuration."},
+			"overwrite":   map[string]interface{}{"type": "boolean", "default": false, "description": "Overwrite existing destination files (merge for directories, never deleting destination-only files)."},
+			"max_size":    map[string]interface{}{"type": "integer", "minimum": 0, "maximum": math.MaxInt32, "description": "Receiver-side size cap in bytes; 0 uses the commander configuration."},
+		}, "required": []string{"client_id", "remote_path"}},
+		"outputSchema": fileTransferOutputSchema,
+	},
+	{
+		"name": "file_put",
+		"description": "Upload a file or directory from the commander host to a client. " +
+			"A directory is always archived as a tar container (archiving gives a byte stream file boundaries); " +
+			"remote_path becomes the directory name and the source contents are placed directly inside it. " +
+			"Integrity is always verified with SHA-256 before the destination is committed. " +
+			"Every byte travels through the relay (there is no peer-to-peer path).",
+		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+			"client_id":   map[string]interface{}{"type": "string", "description": "Client id: full value, or a unique prefix across the merged fleet."},
+			"local_path":  map[string]interface{}{"type": "string", "description": "File or directory on the commander host to send."},
+			"remote_path": map[string]interface{}{"type": "string", "description": "Destination path on the client. For a directory this is the new directory name."},
+			"compress":    map[string]interface{}{"type": "string", "enum": []string{"none", "zstd", "gzip"}, "description": "Stream compression. Defaults to the commander configuration."},
+			"overwrite":   map[string]interface{}{"type": "boolean", "default": false, "description": "Overwrite existing destination files (merge for directories, never deleting destination-only files)."},
+			"max_size":    map[string]interface{}{"type": "integer", "minimum": 0, "maximum": math.MaxInt32, "description": "Receiver-side size cap in bytes; 0 uses the commander configuration."},
+		}, "required": []string{"client_id", "local_path", "remote_path"}},
+		"outputSchema": fileTransferOutputSchema,
 	},
 }
 
@@ -559,6 +738,10 @@ var (
 )
 
 func (c *Commander) mcpHandle(req *rpcRequest) (resp *rpcResponse) {
+	return c.mcpHandleContext(context.Background(), req)
+}
+
+func (c *Commander) mcpHandleContext(ctx context.Context, req *rpcRequest) (resp *rpcResponse) {
 	// Valid notifications never carry a JSON-RPC response, even when unknown.
 	defer func() {
 		if len(req.ID) == 0 {
@@ -590,7 +773,7 @@ func (c *Commander) mcpHandle(req *rpcRequest) (resp *rpcResponse) {
 			resp.Error = &rpcError{Code: -32602, Message: err.Error()}
 			return resp
 		}
-		result := c.mcpCall(call.Name, call.Arguments)
+		result := c.mcpCallContext(ctx, call.Name, call.Arguments)
 		content := map[string]interface{}{"type": "text", "text": result.text}
 		res := map[string]interface{}{"content": []interface{}{content}}
 		if result.isErr {
@@ -637,6 +820,10 @@ func mcpValidateToolArgs(name string, args map[string]interface{}) error {
 		required = []string{"session_id"}
 	case "exec":
 		required = []string{"client_id", "command"}
+	case "file_get":
+		required = []string{"client_id", "remote_path"}
+	case "file_put":
+		required = []string{"client_id", "local_path", "remote_path"}
 	default:
 		return fmt.Errorf("unknown tool: %s", name)
 	}
@@ -684,6 +871,36 @@ func mcpValidateToolArgs(name string, args map[string]interface{}) error {
 			return fmt.Errorf("tty must be a boolean")
 		}
 	}
+	if value, exists := args["compress"]; exists {
+		s, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("compress must be a string")
+		}
+		switch s {
+		case "", "none", "zstd", "gzip":
+		default:
+			return fmt.Errorf("compress must be none, zstd or gzip")
+		}
+	}
+	if value, exists := args["max_size"]; exists {
+		var number float64
+		switch v := value.(type) {
+		case float64:
+			number = v
+		case int:
+			number = float64(v)
+		default:
+			return fmt.Errorf("max_size must be a non-negative integer")
+		}
+		if math.IsNaN(number) || math.IsInf(number, 0) || number != math.Trunc(number) || number < 0 || number > math.MaxInt32 {
+			return fmt.Errorf("max_size must be an integer between 0 and %d", math.MaxInt32)
+		}
+	}
+	if value, exists := args["overwrite"]; exists {
+		if _, ok := value.(bool); !ok {
+			return fmt.Errorf("overwrite must be a boolean")
+		}
+	}
 	if value, exists := args["cwd"]; exists {
 		s, ok := value.(string)
 		if !ok || strings.TrimSpace(s) == "" {
@@ -708,6 +925,10 @@ func mcpValidateToolArgs(name string, args map[string]interface{}) error {
 }
 
 func (c *Commander) mcpCall(name string, args map[string]interface{}) mcpToolResult {
+	return c.mcpCallContext(context.Background(), name, args)
+}
+
+func (c *Commander) mcpCallContext(ctx context.Context, name string, args map[string]interface{}) mcpToolResult {
 	if err := mcpValidateToolArgs(name, args); err != nil {
 		return mcpErr(err.Error())
 	}
@@ -870,8 +1091,72 @@ func (c *Commander) mcpCall(name string, args map[string]interface{}) mcpToolRes
 			text = fmt.Sprintf("exit=%d\n%s", *res.ExitCode, text)
 		}
 		return mcpToolResult{text: text, structured: structured}
+	case "file_get":
+		opts := TransferOptions{
+			Compress:  str("compress", ""),
+			Overwrite: boolArg(args, "overwrite"),
+			MaxSize:   int64(num("max_size", 0)),
+			Quiet:     true,
+			Context:   ctx,
+		}
+		remote := str("remote_path", "")
+		local := str("local_path", "")
+		if local == "" {
+			dir, err := os.MkdirTemp("", "she11-get-*")
+			if err != nil {
+				return mcpErr("file_get: " + err.Error())
+			}
+			base := filepath.Base(strings.TrimRight(remote, "/\\"))
+			if base == "" || base == "." || base == string(filepath.Separator) {
+				base = "download"
+			}
+			local = filepath.Join(dir, base)
+		}
+		res, err := c.transferDownload(c.cfg.Servers, str("client_id", ""), remote, local, opts, nil)
+		return fileToolResult(res, err)
+	case "file_put":
+		opts := TransferOptions{
+			Compress:  str("compress", ""),
+			Overwrite: boolArg(args, "overwrite"),
+			MaxSize:   int64(num("max_size", 0)),
+			Quiet:     true,
+			Context:   ctx,
+		}
+		res, err := c.transferUpload(c.cfg.Servers, str("client_id", ""),
+			str("local_path", ""), str("remote_path", ""), opts, nil)
+		return fileToolResult(res, err)
 	}
 	return mcpErr("unknown tool: " + name)
+}
+
+// fileToolResult keeps every required structured field present on success and
+// on failure, so an SDK that validates the output schema never chokes on a
+// partially filled object.
+func fileToolResult(res *TransferResult, err error) mcpToolResult {
+	base := map[string]interface{}{
+		"ok": err == nil, "direction": "", "client_id": "", "source": "",
+		"destination": "", "kind": "", "bytes": int64(0), "files": 0,
+		"wire_bytes": int64(0), "sha256": "", "duration_ms": int64(0),
+	}
+	if res != nil {
+		base["direction"] = res.Direction
+		base["client_id"] = res.ClientID
+		base["source"] = res.Source
+		base["destination"] = res.Destination
+		base["kind"] = res.Kind
+		base["bytes"] = res.Bytes
+		base["files"] = res.Files
+		base["wire_bytes"] = res.WireBytes
+		base["sha256"] = res.SHA256
+		base["wire_sha256"] = res.WireSHA256
+		base["duration_ms"] = res.DurationMs
+	}
+	if err != nil {
+		return mcpEditErr(err, base)
+	}
+	text := fmt.Sprintf("%s %s -> %s: %s, %d file(s), sha256 %s",
+		res.Direction, res.Source, res.Destination, humanBytes(res.Bytes), res.Files, res.SHA256)
+	return mcpToolResult{text: text, structured: base}
 }
 
 // execStructured turns one execution attempt into the declared output shape,

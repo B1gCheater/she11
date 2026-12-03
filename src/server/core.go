@@ -261,7 +261,7 @@ func (s *Server) serveClient(conn transport.Conn, ctl *frame.Control, hello prot
 
 	if err := ctl.Send(proto.THelloAck, proto.HelloAck{
 		ServerName: s.cfg.Identity.Name,
-		Features:   []string{proto.FeatureRelayCaps, proto.FeatureOpenCwdEnv},
+		Features:   []string{proto.FeatureRelayCaps, proto.FeatureOpenCwdEnv, proto.FeatureFile},
 	}); err != nil {
 		goto offline
 	}
@@ -281,7 +281,7 @@ func (s *Server) serveClient(conn transport.Conn, ctl *frame.Control, hello prot
 			ch.lastSeen.Store(time.Now().Unix())
 			ch.active.Store(int32(hb.ActiveSessions))
 			_ = ctl.Send(proto.THeartbeatAck, proto.HeartbeatAck{})
-		case proto.TSessionAccept, proto.TSessionReject, proto.TExit:
+		case proto.TSessionAccept, proto.TSessionReject, proto.TExit, proto.TFileResult:
 			s.routeOtherFrame(env)
 		}
 	}
@@ -336,6 +336,10 @@ func (s *Server) routeOtherFrame(env *proto.Envelope) {
 		if m, err := proto.Decode[proto.ExitMsg](env); err == nil {
 			sid = m.SessionID
 		}
+	case proto.TFileResult:
+		if m, err := proto.Decode[proto.FileResult](env); err == nil {
+			sid = m.SessionID
+		}
 	}
 	if sid == "" {
 		return
@@ -348,14 +352,21 @@ func (s *Server) routeOtherFrame(env *proto.Envelope) {
 		default:
 		}
 	}
-	if rr, ok := s.relays[sid]; ok && env.Type == proto.TExit {
+	if rr, ok := s.relays[sid]; ok {
 		r = rr
 	}
 	s.mu.Unlock()
 	// Never write to a commander while holding s.mu: one stalled peer would
 	// block every client's control loop, including heartbeat acknowledgements.
 	if r != nil {
-		r.forwardExit(env)
+		switch env.Type {
+		case proto.TExit:
+			r.forwardExit(env)
+		case proto.TFileResult:
+			if r.cmdr != nil && r.cmdr.ctl != nil {
+				_ = r.cmdr.ctl.Send(proto.TFileResult, env.Msg)
+			}
+		}
 	}
 }
 
@@ -444,7 +455,7 @@ func (s *Server) serveCommander(conn transport.Conn, ctl *frame.Control) {
 	cmdr := &commanderHandle{conn: conn, ctl: ctl, observed: conn.RemoteAddr().String()}
 	if err := ctl.Send(proto.THelloAck, proto.HelloAck{
 		ServerName: s.cfg.Identity.Name,
-		Features:   []string{proto.FeatureRelayCaps, proto.FeatureOpenCwdEnv},
+		Features:   []string{proto.FeatureRelayCaps, proto.FeatureOpenCwdEnv, proto.FeatureFile},
 	}); err != nil {
 		return
 	}
@@ -503,6 +514,15 @@ func (s *Server) serveCommander(conn transport.Conn, ctl *frame.Control) {
 					r.cmdrStm.Close()
 				}
 			}
+		case proto.TFileResult:
+			if m, err := proto.Decode[proto.FileResult](env); err == nil {
+				s.mu.Lock()
+				r := s.relays[m.SessionID]
+				s.mu.Unlock()
+				if r != nil && r.cmdr == cmdr {
+					_ = r.clientCtl.Send(proto.TFileResult, m)
+				}
+			}
 		}
 	}
 }
@@ -552,6 +572,12 @@ func (s *Server) sendServerInfo(cmdr *commanderHandle) {
 }
 
 // ---- relay / OPEN ----
+
+// isFileMode reports whether a session carries a file transfer rather than a
+// terminal/command stream.
+func isFileMode(mode string) bool {
+	return mode == proto.ModeFileGet || mode == proto.ModeFilePut
+}
 
 // randSid returns an 8-char hex session id (fits the 8-byte stream header).
 func randSid() string {
@@ -625,6 +651,15 @@ func (s *Server) handleOpen(cmdr *commanderHandle, o proto.Open) {
 		Operator:  o.Operator,
 		Cwd:       o.Cwd,
 		Env:       o.Env,
+		Path:      o.Path,
+		Kind:      o.Kind,
+		Size:      o.Size,
+		Files:     o.Files,
+		Compress:  o.Compress,
+		Overwrite: o.Overwrite,
+		Preserve:  o.Preserve,
+		Symlinks:  o.Symlinks,
+		MaxSize:   o.MaxSize,
 	}); err != nil {
 		clientStm.Close()
 		cmdrStm.Close()
@@ -637,7 +672,11 @@ func (s *Server) handleOpen(cmdr *commanderHandle, o proto.Open) {
 	case env := <-pch:
 		switch env.Type {
 		case proto.TSessionAccept:
-			dump, _ := s.log.SessionDump(o.Shell, sid)
+			acc, _ := proto.Decode[proto.SessionAccept](env)
+			var dump *DumpWriter
+			if !isFileMode(o.Mode) {
+				dump, _ = s.log.SessionDump(o.Shell, sid)
+			}
 			r := &relay{
 				sid:        sid,
 				clientStm:  clientStm,
@@ -656,7 +695,8 @@ func (s *Server) handleOpen(cmdr *commanderHandle, o proto.Open) {
 			s.sessionsTotal.Add(1)
 			s.log.Printf("session open sid=%s client=%s shell=%s operator=%s",
 				sid, o.ClientID, o.Shell, o.Operator)
-			_ = cmdr.ctl.Send(proto.TOpenResult, proto.OpenResult{OK: true, SessionID: sid})
+			_ = cmdr.ctl.Send(proto.TOpenResult, proto.OpenResult{
+				OK: true, SessionID: sid, Kind: acc.Kind, Size: acc.Size, Files: acc.Files})
 			go r.run(s)
 			// The client may have finished before this session was registered.
 			// Any EXIT already queued for the pending channel is delivered now
@@ -708,6 +748,20 @@ func (r *relay) run(s *Server) {
 		go func() {
 			select {
 			case <-r.clientConn.Context().Done():
+				_ = r.clientStm.Close()
+				_ = r.cmdrStm.Close()
+			case <-sessionDone:
+			}
+		}()
+	}
+	// The commander can disappear mid-transfer too (Ctrl-C, crash). Without
+	// this watch the relay keeps the session registered and the receiver can
+	// stay blocked on a stream that will never reach EOF, leaving a partial
+	// temp file behind.
+	if r.cmdr != nil && r.cmdr.conn != nil {
+		go func() {
+			select {
+			case <-r.cmdr.conn.Context().Done():
 				_ = r.clientStm.Close()
 				_ = r.cmdrStm.Close()
 			case <-sessionDone:

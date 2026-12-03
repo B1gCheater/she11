@@ -2,6 +2,7 @@ package commander
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"math"
@@ -343,4 +344,22 @@ func TestMCPCommandDoneDetection(t *testing.T) {
 			t.Fatalf("command_done = %v; a marker already reported was reported again", got)
 		}
 	})
+}
+
+func TestMCPCancellationRegistry(t *testing.T) {
+	req := &rpcRequest{JSONRPC: "2.0", ID: json.RawMessage("99"), Method: "tools/call"}
+	ctx, cancel, ok := mcpBeginRequest(context.Background(), req)
+	if !ok {
+		t.Fatal("first registration was rejected")
+	}
+	if _, _, dup := mcpBeginRequest(context.Background(), req); dup {
+		t.Fatal("duplicate in-flight id was accepted")
+	}
+	mcpCancelRequest(json.RawMessage(`{"requestId":99,"reason":"test"}`))
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("cancellation notification did not cancel the context")
+	}
+	mcpEndRequest(req, cancel)
 }

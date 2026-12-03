@@ -7,6 +7,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"she11/src/shared/configpath"
+	"she11/src/shared/proto"
 	"she11/src/shared/transport"
 )
 
@@ -26,12 +27,23 @@ type Config struct {
 		Timeout    int    `toml:"timeout"`
 		JSON       bool   `toml:"json"`
 	} `toml:"general"`
-	Servers []ServerConf `toml:"server"`
-	MCP     struct {
+	Servers  []ServerConf `toml:"server"`
+	Transfer struct {
+		Compress    string `toml:"compress"`     // none | zstd | gzip
+		IdleTimeout int    `toml:"idle_timeout"` // seconds without bytes before abort
+		MaxSize     int64  `toml:"max_size"`     // bytes, 0 = unlimited
+		Preserve    bool   `toml:"preserve"`     // keep mode + mtime
+		Symlinks    string `toml:"symlinks"`     // skip | keep
+	} `toml:"transfer"`
+	MCP struct {
 		Mode   string `toml:"mode"` // off | stdio | http
 		Listen string `toml:"listen"`
 		Token  string `toml:"token"`
 	} `toml:"mcp"`
+
+	// preserveSet records whether transfer.preserve was present in the file, so
+	// Defaults can tell "absent" (true) from an explicit false.
+	preserveSet bool
 }
 
 // Defaults fills zero values.
@@ -51,6 +63,18 @@ func (c *Config) Defaults() {
 	if c.MCP.Listen == "" {
 		c.MCP.Listen = "127.0.0.1:8899"
 	}
+	if c.Transfer.Compress == "" {
+		c.Transfer.Compress = proto.CompressNone
+	}
+	if c.Transfer.IdleTimeout == 0 {
+		c.Transfer.IdleTimeout = 300
+	}
+	if c.Transfer.Symlinks == "" {
+		c.Transfer.Symlinks = "skip"
+	}
+	if !c.preserveSet {
+		c.Transfer.Preserve = true
+	}
 }
 
 // Validate rejects values that would fail only after a relay is contacted.
@@ -58,15 +82,30 @@ func (c *Config) Validate() error {
 	if _, err := transport.ParseIPProtocol(c.General.IPProtocol); err != nil {
 		return err
 	}
+	switch c.Transfer.Compress {
+	case proto.CompressNone, proto.CompressZstd, proto.CompressGzip:
+	default:
+		return fmt.Errorf("transfer.compress must be none, zstd or gzip")
+	}
+	switch c.Transfer.Symlinks {
+	case "skip", "keep":
+	default:
+		return fmt.Errorf("transfer.symlinks must be skip or keep")
+	}
+	if c.Transfer.MaxSize < 0 {
+		return fmt.Errorf("transfer.max_size must be >= 0")
+	}
 	return nil
 }
 
 // LoadTOML reads the commander config.
 func LoadTOML(path string) (*Config, error) {
 	var c Config
-	if _, err := toml.DecodeFile(path, &c); err != nil {
+	md, err := toml.DecodeFile(path, &c)
+	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	c.preserveSet = md.IsDefined("transfer", "preserve")
 	c.Defaults()
 	if err := c.Validate(); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)

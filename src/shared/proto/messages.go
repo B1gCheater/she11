@@ -26,6 +26,7 @@ const (
 	TExit          = "exit"
 	TClose         = "close"
 	TGoingAway     = "going_away"
+	TFileResult    = "file_result"
 )
 
 // Error codes (human-readable Reason must always accompany non-zero codes).
@@ -45,6 +46,12 @@ const (
 	CodeNoShell          = 12
 	CodeExecCwd          = 13
 	CodeExecEnv          = 14
+	CodeFileNotFound     = 15
+	CodeFilePermission   = 16
+	CodeFileExists       = 17
+	CodeFileTooLarge     = 18
+	CodeFileIO           = 19
+	CodeFileChecksum     = 20
 )
 
 // Session modes. "pty" is an interactive terminal, "exec" is the legacy
@@ -55,6 +62,23 @@ const (
 	ModePTY      = "pty"
 	ModeExec     = "exec"
 	ModeExecPipe = "exec_pipe"
+	ModeFileGet  = "file_get" // commander pulls a file/dir from the client
+	ModeFilePut  = "file_put" // commander pushes a file/dir to the client
+)
+
+// Compression modes for file transfer. "none" still uses a tar container for
+// directories: archiving is what gives a byte stream file boundaries, while
+// compression only makes it smaller.
+const (
+	CompressNone = "none"
+	CompressZstd = "zstd"
+	CompressGzip = "gzip"
+)
+
+// File kinds carried in an Open/OpenResult for file transfer.
+const (
+	KindFile = "file"
+	KindDir  = "dir"
 )
 
 // Capability and feature strings. These are additive: an absent string means
@@ -65,11 +89,20 @@ const (
 	CapExecCwdEnv      = "exec_cwd_env"
 	CapExecSplitStderr = "exec_split_stderr"
 
+	// File-transfer capabilities. Additive like the others: an absent string
+	// means "not supported", so a commander can reject before submitting
+	// anything instead of streaming bytes an old client would misread.
+	CapFile     = "file"
+	CapFileDir  = "file_dir"
+	CapFileZstd = "file_zstd"
+	CapFileGzip = "file_gzip"
+
 	// Relay features, advertised in HelloAck.Features. A commander must not
 	// send fields a relay cannot forward: an old relay decodes Open into a
 	// fixed struct and silently drops unknown JSON fields.
 	FeatureRelayCaps  = "relay_caps"
 	FeatureOpenCwdEnv = "relay_open_cwd_env"
+	FeatureFile       = "file_transfer"
 )
 
 // Envelope wraps every control frame.
@@ -185,7 +218,7 @@ type ServerInfo struct {
 type Open struct {
 	ClientID  string   `json:"client_id"`
 	Shell     string   `json:"shell"` // cmd|powershell|pwsh|bash|fish|zsh|sh|default
-	Mode      string   `json:"mode"`  // pty | exec | exec_pipe
+	Mode      string   `json:"mode"`  // pty | exec | exec_pipe | file_get | file_put
 	Term      string   `json:"term,omitempty"`
 	ColorTerm string   `json:"colorterm,omitempty"`
 	Cols      int      `json:"cols"`
@@ -194,6 +227,17 @@ type Open struct {
 	Operator  string   `json:"operator,omitempty"`
 	Cwd       string   `json:"cwd,omitempty"`
 	Env       []string `json:"env,omitempty"`
+
+	// File transfer (ModeFileGet / ModeFilePut).
+	Path      string `json:"path,omitempty"`      // remote path being read or written
+	Kind      string `json:"kind,omitempty"`      // file | dir (source kind, for file_put)
+	Size      int64  `json:"size,omitempty"`      // source size in bytes, 0 = unknown
+	Files     int    `json:"files,omitempty"`     // source file count, 0 = unknown
+	Compress  string `json:"compress,omitempty"`  // none | zstd | gzip
+	Overwrite bool   `json:"overwrite,omitempty"` // merge/overwrite existing destination
+	Preserve  bool   `json:"preserve,omitempty"`  // keep mode + mtime
+	Symlinks  string `json:"symlinks,omitempty"`  // skip | keep
+	MaxSize   int64  `json:"max_size,omitempty"`  // receiver-side cap, 0 = unlimited
 }
 
 // OpenResult reports the session setup outcome.
@@ -202,6 +246,13 @@ type OpenResult struct {
 	Code      int    `json:"code"`
 	Reason    string `json:"reason,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
+
+	// File transfer metadata, filled from SessionAccept. Kind is empty for
+	// non-file modes; Size/Files are 0 when the sender cannot report them
+	// without an extra walk (a remote directory download).
+	Kind  string `json:"kind,omitempty"`
+	Size  int64  `json:"size,omitempty"`
+	Files int    `json:"files,omitempty"`
 }
 
 // OpenSession is the reverse-flow request (server -> client control stream).
@@ -217,11 +268,27 @@ type OpenSession struct {
 	Operator  string   `json:"operator,omitempty"`
 	Cwd       string   `json:"cwd,omitempty"`
 	Env       []string `json:"env,omitempty"`
+
+	// File transfer, mirrored from Open.
+	Path      string `json:"path,omitempty"`
+	Kind      string `json:"kind,omitempty"`
+	Size      int64  `json:"size,omitempty"`
+	Files     int    `json:"files,omitempty"`
+	Compress  string `json:"compress,omitempty"`
+	Overwrite bool   `json:"overwrite,omitempty"`
+	Preserve  bool   `json:"preserve,omitempty"`
+	Symlinks  string `json:"symlinks,omitempty"`
+	MaxSize   int64  `json:"max_size,omitempty"`
 }
 
-// SessionAccept confirms a spawned shell (client -> server).
+// SessionAccept confirms a spawned shell (client -> server). For file modes it
+// also carries the resolved source metadata, which the relay copies into
+// OpenResult so the commander can size its progress display.
 type SessionAccept struct {
 	SessionID string `json:"session_id"`
+	Kind      string `json:"kind,omitempty"`
+	Size      int64  `json:"size,omitempty"`
+	Files     int    `json:"files,omitempty"`
 }
 
 // SessionReject refuses a spawn.
@@ -236,6 +303,20 @@ type Resize struct {
 	SessionID string `json:"session_id"`
 	Cols      int    `json:"cols"`
 	Rows      int    `json:"rows"`
+}
+
+// FileResult is the receiver's acknowledgement for a file-mode session. It is
+// sent on the control stream after the destination is committed (or on
+// failure), so the sender knows the bytes actually landed before it closes the
+// connection.
+type FileResult struct {
+	SessionID     string `json:"session_id"`
+	OK            bool   `json:"ok"`
+	Bytes         int64  `json:"bytes,omitempty"`
+	SHA256        string `json:"sha256,omitempty"`         // wire payload hash (legacy)
+	ContentSHA256 string `json:"content_sha256,omitempty"` // uncompressed content hash
+	Code          int    `json:"code,omitempty"`
+	Reason        string `json:"reason,omitempty"`
 }
 
 // ExitMsg reports the session end.

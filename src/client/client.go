@@ -43,6 +43,10 @@ func clientCaps() []string {
 		proto.CapExecPipe,
 		proto.CapExecCwdEnv,
 		proto.CapExecSplitStderr,
+		proto.CapFile,
+		proto.CapFileDir,
+		proto.CapFileZstd,
+		proto.CapFileGzip,
 	}
 }
 
@@ -65,10 +69,12 @@ type Client struct {
 }
 
 type clientSession struct {
-	ctl    *frame.Control
-	ctx    context.Context
-	cancel context.CancelFunc
-	pty    *ptyx.Session
+	ctl       *frame.Control
+	ctx       context.Context
+	cancel    context.CancelFunc
+	pty       *ptyx.Session
+	uncounted bool // file transfers do not occupy a max-shell slot
+	fileAck   chan proto.FileResult
 }
 
 type pendingOpen struct {
@@ -424,6 +430,18 @@ func (c *Client) controlLoop(ctl *frame.Control, ctx context.Context, hbMiss *at
 				continue
 			}
 			c.onOpenSession(o, ctl, ctx)
+		case proto.TFileResult:
+			m, err := proto.Decode[proto.FileResult](env)
+			if err == nil {
+				c.sessMu.Lock()
+				if state := c.sessions[m.SessionID]; state != nil && state.fileAck != nil {
+					select {
+					case state.fileAck <- m:
+					default:
+					}
+				}
+				c.sessMu.Unlock()
+			}
 		case proto.TResize:
 			m, err := proto.Decode[proto.Resize](env)
 			if err == nil {
@@ -496,12 +514,16 @@ func (c *Client) pairingLoop() {
 					sid, po, ps = id, c.opens[id], s
 					delete(c.opens, id)
 					delete(c.stream, id)
-					limited = c.cfg.MaxShell > 0 && c.sessN >= c.cfg.MaxShell
+					isFile := isFileMode(po.o.Mode)
+					limited = !isFile && c.cfg.MaxShell > 0 && c.sessN >= c.cfg.MaxShell
 					if !limited && po.ctx.Err() == nil {
 						ctx, cancel := context.WithCancel(po.ctx)
-						session = &clientSession{ctl: po.ctl, ctx: ctx, cancel: cancel}
+						session = &clientSession{ctl: po.ctl, ctx: ctx, cancel: cancel, uncounted: isFile,
+							fileAck: make(chan proto.FileResult, 1)}
 						c.sessions[sid] = session
-						c.sessN++ // Reserve before spawning; concurrent OPENs cannot exceed the cap.
+						if !session.uncounted {
+							c.sessN++ // Reserve before spawning; concurrent OPENs cannot exceed the cap.
+						}
 					}
 					break
 				}
@@ -529,6 +551,14 @@ func (c *Client) startSession(o proto.OpenSession, stm transport.Stream, ctl *fr
 	defer c.unregisterSession(o.SessionID)
 	if state.ctx.Err() != nil {
 		stm.Close()
+		return
+	}
+	switch o.Mode {
+	case proto.ModeFileGet:
+		c.runFileGet(o, stm, ctl, state)
+		return
+	case proto.ModeFilePut:
+		c.runFilePut(o, stm, ctl, state)
 		return
 	}
 	spec, err := shell.Resolve(o.Shell)
@@ -883,7 +913,9 @@ func (c *Client) unregisterSession(sid string) {
 	if state := c.sessions[sid]; state != nil {
 		state.cancel()
 		delete(c.sessions, sid)
-		c.sessN--
+		if !state.uncounted {
+			c.sessN--
+		}
 	}
 	c.sessMu.Unlock()
 }
