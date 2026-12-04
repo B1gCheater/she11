@@ -11,7 +11,7 @@ she11 is a cross-platform, SSH-alternative remote-management network with high-p
 - **relay (server)** — the rendezvous plane. The commander connects to its *commander plane* port; clients register on their own plane. Multiple relays are merged into one deduplicated fleet view.
 - **client** — an agent on each managed machine (Windows or POSIX). Registered devices appear in the roster with their hostname, OS/arch, username, available shells, and capability flags.
 
-The commander connects to configured relays and drives devices through **9 MCP tools** (fully machine-readable via `structuredContent`) plus a CLI for humans. This file is written for an AI agent: no pleasantries, only executable facts. Where document and code disagree, the code wins (`src/commander/mcp.go`, `src/commander/interactive.go`, `src/shared/proto/messages.go`); report the drift to the maintainer.
+The commander connects to configured relays and drives devices through **12 MCP tools** (fully machine-readable via `structuredContent`) plus a CLI for humans. This file is written for an AI agent: no pleasantries, only executable facts. Where document and code disagree, the code wins (`src/commander/mcp.go`, `src/commander/interactive.go`, `src/shared/proto/messages.go`); report the drift to the maintainer.
 
 ## 1. Five rules to internalize first
 
@@ -98,7 +98,7 @@ CORS: preflight `OPTIONS` → 204 (a disallowed `Origin` is rejected first with 
 ## 4. Handshake and self-check (run in this order)
 
 1. `initialize` → expect `protocolVersion=2025-06-18`, `serverInfo.name=she11_commander`.
-2. `tools/list` → exactly 9 tools; `exec`'s input schema includes `cwd`/`env`/`tty` and its output schema includes `error_code`/`exec_backend`/`stdout`/`stderr`.
+2. `tools/list` → exactly 12 tools; `exec`'s input schema includes `cwd`/`env`/`tty` and its output schema includes `error_code`/`exec_backend`/`stdout`/`stderr`.
 3. `check_server` → `reachable >= 1` (means *authenticated* status RPC success, not merely TCP-open).
 4. `list_client` → target device visible; note its `caps` (`exec_pipe` present = modern client; empty caps = old client, exec falls back to PTY).
 5. `exec` a marker command → `execution_state=completed`, `exit_code=0`, marker in `output`.
@@ -122,6 +122,9 @@ If any step behaves differently, check the binary/build version before changing 
 | `shell_close` | Close session and terminate process tree | ends process |
 | `file_get` | Download a file or directory from a client (relay-streamed) | writes on the commander host |
 | `file_put` | Upload a file or directory to a client | writes on the target |
+| `file_stat` | Structured `Lstat` of one path on a client | read-only |
+| `file_list` | Paginated structured directory listing | read-only |
+| `file_read` | Bounded text/base64 read of one file | read-only |
 
 Calls use `{"jsonrpc":"2.0","id":N,"method":"tools/call","params":{"name":"<tool>","arguments":{...}}}`.
 
@@ -164,12 +167,14 @@ No arguments. Read-only; partial relay failures are reported alongside rows inst
 | `clients[].id` | 8-char device id |
 | `clients[].hostname` / `os` / `arch` / `username` / `via` | Metadata; `via` = identity name of the relay that reported the row (not the transport; all relays in `relays[]`) |
 | `clients[].shells[]` | Available shells on that device, best first |
-| `clients[].caps[]` | `exec_pipe`, `exec_cwd_env`, `exec_split_stderr`. Empty = old client; absence always means "not supported", never "assume yes" |
+| `clients[].caps[]` | `exec_pipe`, `exec_cwd_env`, `exec_split_stderr`, `file`, `file_dir`, `file_zstd`, `file_gzip`, `file_inspect` (structured stat/list/read). Empty = old client; absence always means "not supported", never "assume yes" |
 | `clients[].sightings` / `relays[]` | How many relays see it / which ones |
 | `clients[].active_sessions` / `max_shell` | Current sessions / client-side cap (`0` = unlimited) |
 | `total` | Device count |
 | `server_errors[]` | Present only when some relays failed (`name`/`addr`/`error`). An empty roster *with* errors is NOT proof that no device is online |
 | `error_code` | Only on total failure (`relay_unreachable` / `no_relay_configured`); then `isError=true`, empty roster, no `server_errors` |
+
+Windows agents running as a service (LocalSystem) report the machine account (`HOSTNAME$`) as `username`; this is expected, not a lookup failure.
 
 ### 7.3 `exec` — one-shot command
 
@@ -276,13 +281,27 @@ Observed: closing an active shell can return `closed=true` with a non-zero `exit
 
 Arguments: `client_id` and `remote_path` required; `local_path` optional (a fresh temporary directory is used when omitted); `compress` = `none|zstd|gzip`; `overwrite` (default false); `max_size` in bytes (`0` = config, schema maximum `2147483647`).
 
+**Path ownership:** `local_path` is on the filesystem of the machine **running the commander/MCP server**, not on the AI caller's machine. `remote_path` is always on the target client. These two tools are therefore aimed at a **local AI sharing the commander host's filesystem**; a remote MCP caller must stage files on the commander host by other means first.
+
 A directory is streamed as a tar container and extracted while it arrives. The receiver computes SHA-256 over the wire payload, and each file is committed atomically (temp file + rename) as it arrives; the trailer is validated only after all writes complete. A trailer mismatch is reported as an error, but files already committed are not rolled back — do not assume a failed transfer removed them. Output fields: `ok`, `direction`, `client_id`, `source`, `destination`, `kind`, `bytes`, `files`, `wire_bytes`, `sha256`, `wire_sha256`, `duration_ms`. Every byte traverses the relay; there is no peer-to-peer path.
 
 ### 7.9 `file_put` — upload a file or directory
 
-Arguments: `client_id`, `local_path` (on the commander host) and `remote_path` (on the target) required; `compress`, `overwrite`, `max_size` as above. Output fields are the same as `file_get` (including `wire_sha256`). A directory is always archived as tar; `remote_path` becomes the directory name and the source contents are placed directly inside it. `overwrite=false` refuses an existing destination; `overwrite=true` merges, overwriting same-path files but never deleting destination-only files.
+Arguments: `client_id`, `local_path` (on the commander host) and `remote_path` (on the target) required; `compress`, `overwrite`, `max_size` as above. The path ownership rule from `file_get` applies unchanged. Output fields are the same as `file_get` (including `wire_sha256`). A directory is always archived as tar; `remote_path` becomes the directory name and the source contents are placed directly inside it. `overwrite=false` refuses an existing destination; `overwrite=true` merges, overwriting same-path files but never deleting destination-only files.
 
 Bandwidth: the CLI `--rate BYTES` caps one transfer in bytes per second (0 = unlimited). MCP tools do not take a per-call rate; they use the commander's `[transfer].rate` default.
+
+### 7.10 `file_stat` — structured metadata
+
+Params: `client_id`, `path` (both required; `path` is on the client). Uses `Lstat`: a final symlink is reported with `symlink_target`, never followed. Output: `ok`, `client_id`, `path`, `kind` (`file` / `dir` / `symlink` / `special`), `size`, `mode` (octal permissions), `mtime` (Unix seconds), `symlink_target`; `error_code`/`error` on failure. Requires client cap `file_inspect` and relay feature `file_transfer`; older clients fail with `capability_unsupported`.
+
+### 7.11 `file_list` — paginated directory listing
+
+Params: `client_id`, `path` (both required); `offset` (default `0`), `limit` (default `200`, max `1000`). Entries are sorted by name, so pages are stable; symlinks are reported, never followed. Output: `ok`, `client_id`, `path`, `entries[]` (`name`, `path`, `kind`, `size`, `mode`, `mtime`, `symlink_target`), `total`, `truncated`, `next_offset`. When `truncated=true`, page again with `offset=next_offset`. The JSON result is capped at 2 MiB.
+
+### 7.12 `file_read` — bounded content read
+
+Params: `client_id`, `path` (both required); `max_bytes` (default `65536`, max `1048576`). Only regular files are accepted; a directory or symlink is rejected with `invalid_argument` (use `file_list` / `file_stat`). Output: `ok`, `client_id`, `path`, `kind`, `bytes`, `encoding` (`text` for UTF-8 without control characters, `base64` for binary content), `content`, `truncated` (head is kept). The content comes back directly in `structuredContent` — no `file_get` download, no local filesystem access, no shell quoting.
 
 ## 8. Standard workflows
 
@@ -332,8 +351,10 @@ Interrupt a running command with `\x03` via `shell_write`.
 | `auth_denied` | Password/cert/magic mismatch | Fix credentials or rebuild |
 | `protocol_mismatch` | Mode or protocol incompatible | Upgrade one side |
 | `client_rejected` | Client rejected the session | Read `error` text |
-| `capability_unsupported` | Link cannot do `cwd`/`env` etc. | Drop the param or upgrade both ends |
-| `invalid_argument` | Bad argument (e.g. cwd missing) | Fix the argument |
+| `capability_unsupported` | Link cannot do `cwd`/`env`, or client lacks `file_inspect` / relay lacks `file_transfer` | Drop the param or upgrade both ends |
+| `invalid_argument` | Bad argument (e.g. cwd missing, or reading a directory/symlink with `file_read`) | Fix the argument or use `file_list`/`file_stat` |
+| `path_not_found` | Inspection path missing on the client | Verify with `file_list` or `file_stat` |
+| `permission_denied` | Client cannot read the requested path | Fix remote permissions or use another account |
 | `exec_timeout` | Timed out after submission | Outcome unknown; do not blindly rerun |
 | `connection_lost` | Connection lost after submission | Same as above |
 | `output_drain_timeout` | Process exited but output drain timed out | Captured output still usable |
@@ -349,7 +370,7 @@ Interrupt a running command with `\x03` via `shell_write`.
 - Per-device concurrency is capped by the client's `--max-shell` (`0` = unlimited); the commander cannot bypass it.
 - No `audit.jsonl` implementation; logs are relay connection logs and shell dumps only.
 - MCP HTTP is single POST + JSON response; no SSE, no session negotiation headers.
-- Tool set is fixed at 9; no `shell_resize` — MCP sessions are fixed at 200x50.
+- Tool set is fixed at 12; no `shell_resize` — MCP sessions are fixed at 200x50.
 - `tools/call` must carry an `id`; without one the request is dropped before dispatch (no execution, no response body).
 - Internal output buffer keeps the newest 1 MiB; `max_output_bytes` is a separate response budget.
 
@@ -391,4 +412,4 @@ python builder.py commander --target windows -a amd64 --server-cert config/serve
 
 Roles: `client`, `server`, `commander` (each takes `--target`/`-a`/`-o`; client builds additionally embed fleet magic and relay addresses via genconfig). Both `client` and `commander` accept `--dns` / `--doh` / `--dns-timeout` / `--allow-dns-fallback` at build time; relay hostnames then resolve through those resolvers instead of system DNS. This matters on Android/Termux, where netd is unusable by Go's pure resolver: build with `--dns`/`--doh`, or configure relay addresses as IP literals.
 
-This document targets the 2026-12-03 commander build (9 tools + `structuredContent` + `exec_pipe` + relay-streamed file transfer), with the 2026-11-19 CLI table output for `--check-server`/`--list-client`. If a newer binary behaves differently, re-check `tools/list` schemas and the project source — the source is authoritative over this document.
+This document targets the 2026-12-04 commander build (12 tools + `structuredContent` + `exec_pipe` + relay-streamed file transfer + structured file inspection), with the 2026-11-19 CLI table output for `--check-server`/`--list-client`. If a newer binary behaves differently, re-check `tools/list` schemas and the project source — the source is authoritative over this document.
