@@ -41,7 +41,7 @@ func (s idleFileStream) Write(p []byte) (int, error) {
 const fileIdleTimeout = 5 * time.Minute
 
 func isFileMode(mode string) bool {
-	return mode == proto.ModeFileGet || mode == proto.ModeFilePut
+	return mode == proto.ModeFileGet || mode == proto.ModeFilePut || isInspectMode(mode)
 }
 
 // fileErrorCode maps a local file error onto the protocol's stable vocabulary.

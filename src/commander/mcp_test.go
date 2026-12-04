@@ -253,6 +253,13 @@ func TestMCPCloseWithoutAcknowledgementTimesOut(t *testing.T) {
 }
 
 func TestMCPIntegerSchemasAgreeWithValidator(t *testing.T) {
+	// Tools with tighter, intentional bounds must declare exactly what the
+	// validator enforces; everything else uses the shared MaxInt32 ceiling.
+	overrides := map[string]float64{
+		"file_list.offset":    1000000,
+		"file_list.limit":     1000,
+		"file_read.max_bytes": 1048576,
+	}
 	for _, tool := range mcpTools {
 		name, _ := tool["name"].(string)
 		schema, _ := tool["inputSchema"].(map[string]interface{})
@@ -262,9 +269,20 @@ func TestMCPIntegerSchemasAgreeWithValidator(t *testing.T) {
 			if spec["type"] != "integer" {
 				continue
 			}
-			if spec["maximum"] != math.MaxInt32 {
-				t.Errorf("%s.%s maximum = %v; tools/list must not advertise a limit tighter than the validator accepts (%d)",
-					name, prop, spec["maximum"], math.MaxInt32)
+			want := float64(math.MaxInt32)
+			if override, ok := overrides[name+"."+prop]; ok {
+				want = override
+			}
+			var got float64
+			switch v := spec["maximum"].(type) {
+			case int:
+				got = float64(v)
+			case float64:
+				got = v
+			}
+			if got != want {
+				t.Errorf("%s.%s maximum = %v; tools/list and validator must agree (%v)",
+					name, prop, got, want)
 			}
 		}
 	}
@@ -284,6 +302,23 @@ func TestMCPIntegerSchemasAgreeWithValidator(t *testing.T) {
 		call.args["max_output_bytes"] = float64(math.MaxInt32) * 2
 		if err := mcpValidateToolArgs(call.name, call.args); err == nil {
 			t.Errorf("%s accepted a value above the advertised maximum", call.name)
+		}
+	}
+	for _, call := range []struct {
+		name, key string
+		max       int
+	}{
+		{"file_list", "offset", 1000000},
+		{"file_list", "limit", 1000},
+		{"file_read", "max_bytes", 1048576},
+	} {
+		args := map[string]interface{}{"client_id": "c", "path": "/p", call.key: float64(call.max)}
+		if err := mcpValidateToolArgs(call.name, args); err != nil {
+			t.Errorf("%s rejected its advertised %s maximum: %v", call.name, call.key, err)
+		}
+		args[call.key] = float64(call.max + 1)
+		if err := mcpValidateToolArgs(call.name, args); err == nil {
+			t.Errorf("%s accepted %s above its advertised maximum", call.name, call.key)
 		}
 	}
 }

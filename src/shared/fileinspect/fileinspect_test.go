@@ -1,0 +1,111 @@
+package fileinspect
+
+import (
+	"bytes"
+	"encoding/base64"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestStatListRead(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(file, []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.txt")
+	linkOK := os.Symlink("a.txt", link) == nil // Windows may refuse; the rest still applies
+
+	st, err := Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Entry.Kind != KindFile || st.Entry.Size != 6 {
+		t.Fatalf("stat = %+v", st.Entry)
+	}
+
+	list, err := List(dir, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list.Total < 2 || list.Truncated {
+		t.Fatalf("list = %+v", list)
+	}
+	first := list.Entries[0].Name
+	if first != "a.txt" && first != "link.txt" && first != "sub" {
+		t.Fatalf("unexpected first entry %q", first)
+	}
+
+	page, err := List(dir, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !page.Truncated || page.NextOffset != 1 || len(page.Entries) != 1 {
+		t.Fatalf("page1 = %+v", page)
+	}
+	page2, err := List(dir, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page2.Entries[0].Name == page.Entries[0].Name {
+		t.Fatal("paginated pages repeated an entry")
+	}
+
+	r, err := Read(file, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Encoding != "text" || r.Content != "hello\n" || r.Truncated {
+		t.Fatalf("read = %+v", r)
+	}
+	short, err := Read(file, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if short.Content != "hel" || !short.Truncated || short.Bytes != 3 {
+		t.Fatalf("truncated read = %+v", short)
+	}
+
+	if _, err := Read(dir, 10); err != ErrIsDir {
+		t.Fatalf("read dir err = %v, want ErrIsDir", err)
+	}
+	if linkOK {
+		if _, err := Read(link, 10); err != ErrIsLink {
+			t.Fatalf("read symlink err = %v, want ErrIsLink", err)
+		}
+		ls, err := Stat(link)
+		if err != nil || ls.Entry.Kind != KindSymlink || ls.Entry.SymlinkTarget != "a.txt" {
+			t.Fatalf("stat symlink = %+v, err = %v", ls, err)
+		}
+	}
+
+	bin := filepath.Join(dir, "bin.dat")
+	if err := os.WriteFile(bin, []byte{0xff, 0x00, 0xfe}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	br, err := Read(bin, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if br.Encoding != "base64" {
+		t.Fatalf("binary encoding = %q", br.Encoding)
+	}
+	raw, err := base64.StdEncoding.DecodeString(br.Content)
+	if err != nil || !bytes.Equal(raw, []byte{0xff, 0x00, 0xfe}) {
+		t.Fatalf("binary content = %v, err = %v", raw, err)
+	}
+
+	// An ELF-style header is valid UTF-8 but contains NUL: still binary.
+	hdr := filepath.Join(dir, "hdr.bin")
+	if err := os.WriteFile(hdr, []byte{0x7f, 'E', 'L', 'F', 0}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hr, err := Read(hdr, 100)
+	if err != nil || hr.Encoding != "base64" {
+		t.Fatalf("ELF header encoding = %q, err = %v", hr.Encoding, err)
+	}
+}

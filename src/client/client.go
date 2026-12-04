@@ -47,6 +47,7 @@ func clientCaps() []string {
 		proto.CapFileDir,
 		proto.CapFileZstd,
 		proto.CapFileGzip,
+		proto.CapFileInspect,
 	}
 }
 
@@ -559,6 +560,9 @@ func (c *Client) startSession(o proto.OpenSession, stm transport.Stream, ctl *fr
 		return
 	case proto.ModeFilePut:
 		c.runFilePut(o, stm, ctl, state)
+		return
+	case proto.ModeFileStat, proto.ModeFileList, proto.ModeFileRead:
+		c.runFileInspect(o, stm, ctl, state)
 		return
 	}
 	spec, err := shell.Resolve(o.Shell)

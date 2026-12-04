@@ -576,7 +576,12 @@ func (s *Server) sendServerInfo(cmdr *commanderHandle) {
 // isFileMode reports whether a session carries a file transfer rather than a
 // terminal/command stream.
 func isFileMode(mode string) bool {
-	return mode == proto.ModeFileGet || mode == proto.ModeFilePut
+	switch mode {
+	case proto.ModeFileGet, proto.ModeFilePut,
+		proto.ModeFileStat, proto.ModeFileList, proto.ModeFileRead:
+		return true
+	}
+	return false
 }
 
 // randSid returns an 8-char hex session id (fits the 8-byte stream header).
@@ -660,6 +665,9 @@ func (s *Server) handleOpen(cmdr *commanderHandle, o proto.Open) {
 		Preserve:  o.Preserve,
 		Symlinks:  o.Symlinks,
 		MaxSize:   o.MaxSize,
+		Offset:    o.Offset,
+		Limit:     o.Limit,
+		MaxBytes:  o.MaxBytes,
 	}); err != nil {
 		clientStm.Close()
 		cmdrStm.Close()

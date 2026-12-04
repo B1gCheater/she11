@@ -34,6 +34,8 @@ const (
 	errCodeSessionNotFound = "session_not_found"
 	errCodeCapability      = "capability_unsupported"
 	errCodeInvalidArgument = "invalid_argument"
+	errCodePathNotFound    = "path_not_found"
+	errCodePermission      = "permission_denied"
 	errCodeInternal        = "internal"
 )
 
@@ -86,8 +88,16 @@ func codeOfOpen(code int) string {
 		return errCodeOpenTimeout
 	case proto.CodeProtoMismatch:
 		return errCodeProtoMismatch
-	case proto.CodeExecCwd, proto.CodeExecEnv:
+	case proto.CodeExecCwd, proto.CodeExecEnv,
+		proto.CodeFileIsDir, proto.CodeFileIsLink,
+		proto.CodeFileExists, proto.CodeFileTooLarge:
 		return errCodeInvalidArgument
+	case proto.CodeFileNotFound:
+		return errCodePathNotFound
+	case proto.CodeFilePermission:
+		return errCodePermission
+	case proto.CodeFileIO, proto.CodeFileChecksum:
+		return errCodeInternal
 	default:
 		return errCodeClientRejected
 	}

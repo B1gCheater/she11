@@ -433,6 +433,64 @@ var fileTransferOutputSchema = map[string]interface{}{
 	"required": []string{"ok", "direction", "client_id", "source", "destination", "kind", "bytes", "files", "wire_bytes", "sha256", "duration_ms"},
 }
 
+var fileEntryOutputSchema = map[string]interface{}{
+	"type": "object",
+	"properties": map[string]interface{}{
+		"name":           map[string]interface{}{"type": "string"},
+		"path":           map[string]interface{}{"type": "string"},
+		"kind":           map[string]interface{}{"type": "string", "enum": []string{"file", "dir", "symlink", "special"}},
+		"size":           map[string]interface{}{"type": "integer"},
+		"mode":           map[string]interface{}{"type": "string"},
+		"mtime":          map[string]interface{}{"type": "integer"},
+		"symlink_target": map[string]interface{}{"type": "string"},
+	},
+	"required": []string{"name", "kind", "size"},
+}
+
+var fileStatOutputSchema = map[string]interface{}{
+	"type": "object",
+	"properties": map[string]interface{}{
+		"ok":             map[string]interface{}{"type": "boolean"},
+		"client_id":      map[string]interface{}{"type": "string"},
+		"path":           map[string]interface{}{"type": "string"},
+		"kind":           map[string]interface{}{"type": "string", "enum": []string{"file", "dir", "symlink", "special"}},
+		"size":           map[string]interface{}{"type": "integer"},
+		"mode":           map[string]interface{}{"type": "string"},
+		"mtime":          map[string]interface{}{"type": "integer"},
+		"symlink_target": map[string]interface{}{"type": "string"},
+	},
+	"required": []string{"ok", "client_id", "path", "kind", "size", "mode", "mtime"},
+}
+
+var fileListOutputSchema = map[string]interface{}{
+	"type": "object",
+	"properties": map[string]interface{}{
+		"ok":          map[string]interface{}{"type": "boolean"},
+		"client_id":   map[string]interface{}{"type": "string"},
+		"path":        map[string]interface{}{"type": "string"},
+		"entries":     map[string]interface{}{"type": "array", "items": fileEntryOutputSchema},
+		"total":       map[string]interface{}{"type": "integer"},
+		"truncated":   map[string]interface{}{"type": "boolean"},
+		"next_offset": map[string]interface{}{"type": "integer"},
+	},
+	"required": []string{"ok", "client_id", "path", "entries", "total", "truncated"},
+}
+
+var fileReadOutputSchema = map[string]interface{}{
+	"type": "object",
+	"properties": map[string]interface{}{
+		"ok":        map[string]interface{}{"type": "boolean"},
+		"client_id": map[string]interface{}{"type": "string"},
+		"path":      map[string]interface{}{"type": "string"},
+		"kind":      map[string]interface{}{"type": "string", "enum": []string{"file", "dir", "symlink", "special"}},
+		"bytes":     map[string]interface{}{"type": "integer"},
+		"encoding":  map[string]interface{}{"type": "string", "enum": []string{"text", "base64"}},
+		"content":   map[string]interface{}{"type": "string"},
+		"truncated": map[string]interface{}{"type": "boolean"},
+	},
+	"required": []string{"ok", "client_id", "path", "kind", "bytes", "encoding", "content", "truncated"},
+}
+
 var mcpTools = []map[string]interface{}{
 	{
 		"name": "check_server",
@@ -545,6 +603,7 @@ var mcpTools = []map[string]interface{}{
 	{
 		"name": "file_get",
 		"description": "Download a file or directory from a client to the commander host. " +
+			"local_path is on the filesystem of the machine running this commander/MCP server, NOT on the AI caller's machine; these tools are designed for a local AI that shares that filesystem. A remote caller must first place the file on the commander host by other means. " +
 			"A directory is streamed as a tar container and extracted while it arrives; a single file is copied raw. " +
 			"Integrity is always verified with SHA-256 before the destination is committed. " +
 			"Every byte travels through the relay (there is no peer-to-peer path), so the server can see file contents. " +
@@ -552,7 +611,7 @@ var mcpTools = []map[string]interface{}{
 		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
 			"client_id":   map[string]interface{}{"type": "string", "description": "Client id: full value, or a unique prefix across the merged fleet."},
 			"remote_path": map[string]interface{}{"type": "string", "description": "Absolute or client-relative path of the file or directory to read."},
-			"local_path":  map[string]interface{}{"type": "string", "description": "Destination on the commander host. Omit to use a fresh temporary directory."},
+			"local_path":  map[string]interface{}{"type": "string", "description": "Destination on the commander host's filesystem (where this MCP server runs), not the AI caller's filesystem. Omit to use a fresh temporary directory."},
 			"compress":    map[string]interface{}{"type": "string", "enum": []string{"none", "zstd", "gzip"}, "description": "Stream compression. Defaults to the commander configuration."},
 			"overwrite":   map[string]interface{}{"type": "boolean", "default": false, "description": "Overwrite existing destination files (merge for directories, never deleting destination-only files)."},
 			"max_size":    map[string]interface{}{"type": "integer", "minimum": 0, "maximum": math.MaxInt32, "description": "Receiver-side size cap in bytes; 0 uses the commander configuration."},
@@ -562,19 +621,57 @@ var mcpTools = []map[string]interface{}{
 	{
 		"name": "file_put",
 		"description": "Upload a file or directory from the commander host to a client. " +
+			"local_path is on the filesystem of the machine running this commander/MCP server, NOT on the AI caller's machine; these tools are designed for a local AI that shares that filesystem. A remote caller must first place the file on the commander host by other means. " +
 			"A directory is always archived as a tar container (archiving gives a byte stream file boundaries); " +
 			"remote_path becomes the directory name and the source contents are placed directly inside it. " +
 			"Integrity is always verified with SHA-256 before the destination is committed. " +
 			"Every byte travels through the relay (there is no peer-to-peer path).",
 		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
 			"client_id":   map[string]interface{}{"type": "string", "description": "Client id: full value, or a unique prefix across the merged fleet."},
-			"local_path":  map[string]interface{}{"type": "string", "description": "File or directory on the commander host to send."},
+			"local_path":  map[string]interface{}{"type": "string", "description": "File or directory on the commander host's filesystem (where this MCP server runs) to send, not on the AI caller's filesystem."},
 			"remote_path": map[string]interface{}{"type": "string", "description": "Destination path on the client. For a directory this is the new directory name."},
 			"compress":    map[string]interface{}{"type": "string", "enum": []string{"none", "zstd", "gzip"}, "description": "Stream compression. Defaults to the commander configuration."},
 			"overwrite":   map[string]interface{}{"type": "boolean", "default": false, "description": "Overwrite existing destination files (merge for directories, never deleting destination-only files)."},
 			"max_size":    map[string]interface{}{"type": "integer", "minimum": 0, "maximum": math.MaxInt32, "description": "Receiver-side size cap in bytes; 0 uses the commander configuration."},
 		}, "required": []string{"client_id", "local_path", "remote_path"}},
 		"outputSchema": fileTransferOutputSchema,
+	},
+	{
+		"name": "file_stat",
+		"description": "Stat one path on a client and return structured metadata (kind, size, mode, mtime, symlink target). " +
+			"path is on the CLIENT, not on the AI caller. Uses Lstat: a final symlink is reported, not followed. " +
+			"No shell, no quoting, no local staging — prefer this over exec for 'does this path exist / what is it'.",
+		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+			"client_id": map[string]interface{}{"type": "string", "description": "Client id: full value, or a unique prefix across the merged fleet."},
+			"path":      map[string]interface{}{"type": "string", "description": "Path on the target client (absolute or client-relative)."},
+		}, "required": []string{"client_id", "path"}},
+		"outputSchema": fileStatOutputSchema,
+	},
+	{
+		"name": "file_list",
+		"description": "List a directory on a client as structured entries (name, kind, size, mode, mtime, symlink target). " +
+			"path is on the CLIENT, not on the AI caller. Sorted by name, paginated with offset/limit; read next_offset when truncated. " +
+			"Symlinks are reported, never followed. Prefer this over parsing 'ls' or 'dir' output.",
+		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+			"client_id": map[string]interface{}{"type": "string", "description": "Client id: full value, or a unique prefix across the merged fleet."},
+			"path":      map[string]interface{}{"type": "string", "description": "Directory path on the target client."},
+			"offset":    map[string]interface{}{"type": "integer", "default": 0, "minimum": 0, "maximum": 1000000, "description": "First entry index."},
+			"limit":     map[string]interface{}{"type": "integer", "default": 200, "minimum": 1, "maximum": 1000, "description": "Maximum entries in one page."},
+		}, "required": []string{"client_id", "path"}},
+		"outputSchema": fileListOutputSchema,
+	},
+	{
+		"name": "file_read",
+		"description": "Read up to max_bytes from a regular file on a client and return the content directly in structuredContent. " +
+			"path is on the CLIENT, not on the AI caller; no download, no local filesystem access needed. " +
+			"UTF-8 files come back as encoding=text; binary files as encoding=base64. truncated=true means only the first max_bytes were read. " +
+			"Directories and symlinks are rejected — use file_list or file_stat for those.",
+		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+			"client_id": map[string]interface{}{"type": "string", "description": "Client id: full value, or a unique prefix across the merged fleet."},
+			"path":      map[string]interface{}{"type": "string", "description": "Regular-file path on the target client."},
+			"max_bytes": map[string]interface{}{"type": "integer", "default": 65536, "minimum": 1, "maximum": 1048576, "description": "Cap on returned bytes (head is kept; 1 MiB hard maximum)."},
+		}, "required": []string{"client_id", "path"}},
+		"outputSchema": fileReadOutputSchema,
 	},
 }
 
@@ -808,6 +905,16 @@ const (
 	mcpExitedRetention = 5 * time.Minute
 )
 
+func mcpIntegerValue(value interface{}) (float64, bool) {
+	switch v := value.(type) {
+	case float64:
+		return v, true
+	case int:
+		return float64(v), true
+	}
+	return 0, false
+}
+
 func mcpValidateToolArgs(name string, args map[string]interface{}) error {
 	var required []string
 	switch name {
@@ -824,6 +931,8 @@ func mcpValidateToolArgs(name string, args map[string]interface{}) error {
 		required = []string{"client_id", "remote_path"}
 	case "file_put":
 		required = []string{"client_id", "local_path", "remote_path"}
+	case "file_stat", "file_list", "file_read":
+		required = []string{"client_id", "path"}
 	default:
 		return fmt.Errorf("unknown tool: %s", name)
 	}
@@ -857,6 +966,26 @@ func mcpValidateToolArgs(name string, args map[string]interface{}) error {
 		}
 		if math.IsNaN(number) || math.IsInf(number, 0) || number != math.Trunc(number) || number <= 0 || number > math.MaxInt32 {
 			return fmt.Errorf("%s must be an integer between 1 and %d", key, math.MaxInt32)
+		}
+	}
+	// Inspection tools declare tighter bounds in their inputSchema; keep the
+	// validator and the advertised contract in exact agreement.
+	for _, spec := range []struct {
+		key      string
+		min, max float64
+	}{
+		{"offset", 0, 1000000},
+		{"limit", 1, 1000},
+		{"max_bytes", 1, 1048576},
+	} {
+		value, exists := args[spec.key]
+		if !exists {
+			continue
+		}
+		number, ok := mcpIntegerValue(value)
+		if !ok || math.IsNaN(number) || math.IsInf(number, 0) || number != math.Trunc(number) ||
+			number < spec.min || number > spec.max {
+			return fmt.Errorf("%s must be an integer between %d and %d", spec.key, int64(spec.min), int64(spec.max))
 		}
 	}
 	if value, exists := args["raw_output"]; exists {
@@ -1125,6 +1254,20 @@ func (c *Commander) mcpCallContext(ctx context.Context, name string, args map[st
 		res, err := c.transferUpload(c.cfg.Servers, str("client_id", ""),
 			str("local_path", ""), str("remote_path", ""), opts, nil)
 		return fileToolResult(res, err)
+	case "file_stat", "file_list", "file_read":
+		modes := map[string]string{
+			"file_stat": proto.ModeFileStat,
+			"file_list": proto.ModeFileList,
+			"file_read": proto.ModeFileRead,
+		}
+		id, data, err := c.inspectFile(c.cfg.Servers, str("client_id", ""), modes[name],
+			str("path", ""), InspectOptions{
+				Offset:   num("offset", 0),
+				Limit:    num("limit", 200),
+				MaxBytes: int64(num("max_bytes", 65536)),
+				Context:  ctx,
+			})
+		return inspectToolResult(name, id, str("path", ""), data, err)
 	}
 	return mcpErr("unknown tool: " + name)
 }

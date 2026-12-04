@@ -52,6 +52,8 @@ const (
 	CodeFileTooLarge     = 18
 	CodeFileIO           = 19
 	CodeFileChecksum     = 20
+	CodeFileIsDir        = 21
+	CodeFileIsLink       = 22
 )
 
 // Session modes. "pty" is an interactive terminal, "exec" is the legacy
@@ -62,8 +64,11 @@ const (
 	ModePTY      = "pty"
 	ModeExec     = "exec"
 	ModeExecPipe = "exec_pipe"
-	ModeFileGet  = "file_get" // commander pulls a file/dir from the client
-	ModeFilePut  = "file_put" // commander pushes a file/dir to the client
+	ModeFileGet  = "file_get"  // commander pulls a file/dir from the client
+	ModeFilePut  = "file_put"  // commander pushes a file/dir to the client
+	ModeFileStat = "file_stat" // structured Lstat, result as JSON on the data stream
+	ModeFileList = "file_list" // paginated directory listing, JSON on the data stream
+	ModeFileRead = "file_read" // bounded text/base64 read, JSON on the data stream
 )
 
 // Compression modes for file transfer. "none" still uses a tar container for
@@ -92,10 +97,11 @@ const (
 	// File-transfer capabilities. Additive like the others: an absent string
 	// means "not supported", so a commander can reject before submitting
 	// anything instead of streaming bytes an old client would misread.
-	CapFile     = "file"
-	CapFileDir  = "file_dir"
-	CapFileZstd = "file_zstd"
-	CapFileGzip = "file_gzip"
+	CapFile        = "file"
+	CapFileDir     = "file_dir"
+	CapFileZstd    = "file_zstd"
+	CapFileGzip    = "file_gzip"
+	CapFileInspect = "file_inspect" // structured stat/list/read (file_list, file_stat, file_read)
 
 	// Relay features, advertised in HelloAck.Features. A commander must not
 	// send fields a relay cannot forward: an old relay decodes Open into a
@@ -238,6 +244,11 @@ type Open struct {
 	Preserve  bool   `json:"preserve,omitempty"`  // keep mode + mtime
 	Symlinks  string `json:"symlinks,omitempty"`  // skip | keep
 	MaxSize   int64  `json:"max_size,omitempty"`  // receiver-side cap, 0 = unlimited
+
+	// Structured inspection (ModeFileStat / ModeFileList / ModeFileRead).
+	Offset   int   `json:"offset,omitempty"`    // file_list: first entry index
+	Limit    int   `json:"limit,omitempty"`     // file_list: max entries in one page
+	MaxBytes int64 `json:"max_bytes,omitempty"` // file_read: cap on returned bytes
 }
 
 // OpenResult reports the session setup outcome.
@@ -279,6 +290,9 @@ type OpenSession struct {
 	Preserve  bool   `json:"preserve,omitempty"`
 	Symlinks  string `json:"symlinks,omitempty"`
 	MaxSize   int64  `json:"max_size,omitempty"`
+	Offset    int    `json:"offset,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+	MaxBytes  int64  `json:"max_bytes,omitempty"`
 }
 
 // SessionAccept confirms a spawned shell (client -> server). For file modes it
