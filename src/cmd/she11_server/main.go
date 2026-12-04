@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"she11/src/server"
 	"she11/src/shared/lock"
@@ -43,7 +44,8 @@ func main() {
 		os.Exit(2)
 	}
 
-	logger := server.NewLogger(cfg.Log.Folder, cfg.Log.Level)
+	logger := server.NewLogger(cfg.Log.Folder, cfg.Log.Level, cfg.DumpArchiveEnabled())
+	logger.StartDumpArchiver(time.Hour)
 	srv := server.New(*cfg, tlsCfg, logger)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

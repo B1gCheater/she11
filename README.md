@@ -98,6 +98,7 @@ For a plain `go build ./...` without the build script, copy `src/shared/gen/conf
 - `config/server_test.crt` / `config/server_test.key` are a freshly generated, self-signed **test-only** Ed25519 keypair shipped for local development and examples. They are not used by any real deployment and grant no access to a production fleet.
 - Relay configs in `config/` are templates with placeholder addresses and `CHANGE-ME` passwords. Replace them before deploying.
 - MCP HTTP is plain HTTP: bind to loopback or front it with TLS; never expose it directly to the internet.
+- When `[log] folder` is set, `shell_dump/` records every byte typed into a shell, including secrets. Completed days are compressed into `shell_dump/archive/shell_dump_YYYY-MM-DD.tar.gz` and the raw files are removed (`dump_archive = true`, the default); set `dump_archive = false` to keep them.
 
 ## Tests
 

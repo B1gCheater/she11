@@ -13,17 +13,27 @@ import (
 // Logger writes connection logs and per-session shell dumps.
 // folder=="" disables everything.
 type Logger struct {
-	folder string
-	level  string
+	folder      string
+	level       string
+	dumpArchive bool
 
 	mu       sync.Mutex
 	connLogs map[string]*bufio.Writer // yyyy-mm-dd -> writer
 	connFile *os.File
+
+	// dumpMu guards openDumps, which tells the archiver never to touch a
+	// session file that still has a writer attached.
+	dumpMu    sync.Mutex
+	openDumps map[string]struct{}
 }
 
-// NewLogger creates the logger (no file I/O yet).
-func NewLogger(folder, level string) *Logger {
-	return &Logger{folder: folder, level: level, connLogs: map[string]*bufio.Writer{}}
+// NewLogger creates the logger (no file I/O yet). dumpArchive enables the
+// daily background archive of completed shell dumps.
+func NewLogger(folder, level string, dumpArchive bool) *Logger {
+	return &Logger{
+		folder: folder, level: level, dumpArchive: dumpArchive,
+		connLogs: map[string]*bufio.Writer{}, openDumps: map[string]struct{}{},
+	}
 }
 
 func (l *Logger) connLine(line string) {
@@ -66,6 +76,7 @@ type DumpWriter struct {
 	w      *bufio.Writer
 	dir    string // "in" | "out"
 	label  string
+	path   string // "" when dumps are disabled
 }
 
 // SessionDump opens the dump file for a session.
@@ -74,15 +85,22 @@ func (l *Logger) SessionDump(shell, sid string) (*DumpWriter, error) {
 		return &DumpWriter{logger: l}, nil
 	}
 	dir := filepath.Join(l.folder, "shell_dump")
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
 	name := fmt.Sprintf("%s_%s.log", shell, sid)
-	f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	path := filepath.Join(dir, name)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return nil, err
 	}
-	return &DumpWriter{logger: l, file: f, w: bufio.NewWriter(f)}, nil
+	l.dumpMu.Lock()
+	if l.openDumps == nil {
+		l.openDumps = map[string]struct{}{}
+	}
+	l.openDumps[path] = struct{}{}
+	l.dumpMu.Unlock()
+	return &DumpWriter{logger: l, file: f, w: bufio.NewWriter(f), path: path}, nil
 }
 
 // dumpWriter adapts a DumpWriter to io.Writer for io.MultiWriter use.
@@ -118,10 +136,9 @@ func (d *DumpWriter) writeChunk(p []byte) error {
 	return err
 }
 
-// Close finalizes the dump file.
+// Close finalizes the dump file and releases it for archiving.
 func (d *DumpWriter) Close() {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.w != nil {
 		_ = d.w.Flush()
 	}
@@ -130,4 +147,13 @@ func (d *DumpWriter) Close() {
 	}
 	d.w = nil
 	d.file = nil
+	path, logger := d.path, d.logger
+	d.path = ""
+	d.mu.Unlock()
+
+	if path != "" && logger != nil {
+		logger.dumpMu.Lock()
+		delete(logger.openDumps, path)
+		logger.dumpMu.Unlock()
+	}
 }

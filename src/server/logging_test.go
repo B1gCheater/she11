@@ -11,7 +11,7 @@ import (
 
 func TestConcurrentSessionDumpPreservesBothDirections(t *testing.T) {
 	folder := t.TempDir()
-	dump, err := NewLogger(folder, "info").SessionDump("cmd", "test1234")
+	dump, err := NewLogger(folder, "info", false).SessionDump("cmd", "test1234")
 	if err != nil {
 		t.Fatal(err)
 	}

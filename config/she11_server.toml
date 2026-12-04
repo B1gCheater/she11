@@ -103,9 +103,13 @@ open_shell_timeout = 5        # seconds to wait for OPEN -> SESSION_ACCEPT
 #   <folder>/shell_dump/<shell>_<sid>.log   raw session input/output
 #
 # shell_dump captures everything an operator types, including secrets. Keep the
-# directory at mode 0700 and treat it as sensitive. Nothing is rotated or
-# deleted automatically.
+# directory at mode 0700 and treat it as sensitive. When dump_archive is true
+# (the default), each completed day is compressed into one
+# <folder>/shell_dump/archive/shell_dump_YYYY-MM-DD.tar.gz and its source files
+# are removed. Files from today and files still being written are never
+# touched. Set dump_archive = false to keep every raw dump forever.
 # -----------------------------------------------------------------------------
 [log]
 folder = ""
 level  = "info"               # info | debug | warn | error
+dump_archive = true           # compress completed days into tar.gz (default true)

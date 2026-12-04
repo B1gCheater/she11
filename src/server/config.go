@@ -42,8 +42,9 @@ type Config struct {
 		OpenShellTimeout int `toml:"open_shell_timeout"`
 	} `toml:"limits"`
 	Log struct {
-		Folder string `toml:"folder"`
-		Level  string `toml:"level"`
+		Folder      string `toml:"folder"`
+		Level       string `toml:"level"`
+		DumpArchive *bool  `toml:"dump_archive"` // nil = enabled
 	} `toml:"log"`
 }
 
@@ -71,6 +72,12 @@ func (c *Config) Defaults() {
 			c.Identity.Name = "she11-server"
 		}
 	}
+}
+
+// DumpArchiveEnabled reports whether completed daily shell dumps should be
+// archived into shell_dump/archive/*.tar.gz. Absent means enabled.
+func (c *Config) DumpArchiveEnabled() bool {
+	return c.Log.DumpArchive == nil || *c.Log.DumpArchive
 }
 
 // LoadTOML reads the config file (all defaults applied).

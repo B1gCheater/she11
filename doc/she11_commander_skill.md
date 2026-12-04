@@ -368,7 +368,7 @@ Interrupt a running command with `\x03` via `shell_write`.
 - An HTTP disconnect/cancel does not propagate to `exec`/shell execution; rely on timeouts or explicit `shell_close`. It *does* propagate to `file_get`/`file_put`, which close the transfer stream and connection on cancellation.
 - PTY merges streams by OS design: `stdout`/`stderr` are null there.
 - Per-device concurrency is capped by the client's `--max-shell` (`0` = unlimited); the commander cannot bypass it.
-- No `audit.jsonl` implementation; logs are relay connection logs and shell dumps only.
+- No `audit.jsonl` implementation; logs are relay connection logs and shell dumps only. When the relay's `[log] folder` is set and `dump_archive` is enabled (default), completed dump days are compressed into `shell_dump/archive/shell_dump_YYYY-MM-DD.tar.gz` and the raw files are removed.
 - MCP HTTP is single POST + JSON response; no SSE, no session negotiation headers.
 - Tool set is fixed at 12; no `shell_resize` — MCP sessions are fixed at 200x50.
 - `tools/call` must carry an `id`; without one the request is dropped before dispatch (no execution, no response body).
