@@ -333,8 +333,10 @@ def client_help() -> str:
         para("Android/Termux: build with --dns or --doh. Go's resolver cannot use Android's "
              "netd; without an explicit resolver the client retries forever and never "
              "registers. Termux targets linux/arm64."),
-        para("The binary never reads a file at runtime: certificate, magic, servers and "
-             "timeouts are code variables, which keeps it loadable from memory."),
+        para("No app config file is needed at runtime: certificate, magic, servers and "
+             "timeouts are code variables, which keeps it loadable from memory. Identity "
+             "comes from the OS machine-id when present; Android/Termux falls back to a "
+             "Go-native pseudo id built from uname(2) fields and the process UID."),
         H("EXAMPLE"),
         "  " + accent("python builder.py client --target linux -a arm64 ") + "\n"
         "      " + accent("--server-cert config/server.crt --magic \"<16+ chars>\" ") + "\n"
