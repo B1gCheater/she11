@@ -175,8 +175,8 @@ func ParseCLI(args []string) (*Config, error) {
 	if len(cfg.Auth.MagicList) == 0 {
 		errs = append(errs, "--magic-list is required")
 	}
-	if cfg.Auth.CommanderPassword == "" {
-		errs = append(errs, "--commander-password is required")
+	if err := cfg.ValidateAuth(); err != nil {
+		errs = append(errs, err.Error())
 	}
 	if len(cfg.Listen.Client) == 0 && len(cfg.Listen.Commander) == 0 {
 		errs = append(errs, "at least one listen address is required")

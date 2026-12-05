@@ -528,8 +528,11 @@ def _template_problems(role, data) -> list:
         auth = data.get("auth") or {}
         if not isinstance(auth.get("magic_list"), list) or not auth.get("magic_list"):
             missing.append("auth.magic_list")
-        if not auth.get("commander_password"):
-            missing.append("auth.commander_password")
+        creds = auth.get("commander")
+        creds_ok = (isinstance(creds, list) and creds and
+                    all(isinstance(c, dict) and c.get("password") for c in creds))
+        if not creds_ok and not auth.get("commander_password"):
+            missing.append("auth.commander (at least one entry with password)")
     else:
         for key in ("general", "server", "mcp"):
             if key not in data:

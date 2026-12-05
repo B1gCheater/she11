@@ -40,6 +40,7 @@ type commanderHandle struct {
 	conn     transport.Conn
 	ctl      *frame.Control
 	observed string
+	alias    string // UTF-8 alias of the matched credential, for logs
 	authed   atomic.Bool
 }
 
@@ -431,20 +432,35 @@ func (s *Server) clearFail(ip string) {
 	delete(s.failByIP, ip)
 }
 
-func (s *Server) passwordOK(got string) bool {
-	want := s.cfg.Auth.CommanderPassword
-	// An empty configured password must never authenticate anyone. CLI mode
-	// rejects it at startup, but TOML mode used to skip that check; fail closed
-	// at the auth point as well so a placeholder config cannot open the fleet.
-	if want == "" {
-		return false
+// matchCommander checks the supplied password against every configured
+// credential and returns the UTF-8 alias of the one that matched. Every
+// comparison runs regardless of earlier hits: an early return would leak the
+// position of the matching entry through timing.
+func (s *Server) matchCommander(got string) (string, bool) {
+	creds := s.cfg.CommanderCredentials()
+	a := make([]byte, len(got))
+	copy(a, got)
+	hit, idx := 0, 0
+	for i, cred := range creds {
+		// Empty entries are rejected at config load; skip them defensively so
+		// an empty password can never authenticate anyone.
+		if cred.Password == "" {
+			continue
+		}
+		b := make([]byte, len(cred.Password))
+		copy(b, cred.Password)
+		m := subtle.ConstantTimeCompare(a, b)
+		hit |= m
+		idx |= i & -m
 	}
-	// constant-time (equal lengths padded)
-	a := make([]byte, len(want))
-	b := make([]byte, len(got))
-	copy(a, want)
-	copy(b, got)
-	return subtle.ConstantTimeCompare(a, b) == 1
+	if hit != 1 {
+		return "", false
+	}
+	alias := creds[idx].Name
+	if alias == "" {
+		alias = "unnamed"
+	}
+	return alias, true
 }
 
 func (s *Server) serveCommander(conn transport.Conn, ctl *frame.Control) {
@@ -472,7 +488,8 @@ func (s *Server) serveCommander(conn transport.Conn, ctl *frame.Control) {
 		return
 	}
 	auth, _ := proto.Decode[proto.Auth](env)
-	if !s.passwordOK(auth.Password) {
+	alias, ok := s.matchCommander(auth.Password)
+	if !ok {
 		s.recordFail(ip)
 		_ = ctl.Send(proto.TAuthResult, proto.AuthResult{OK: false, Reason: "bad password"})
 		conn.CloseWithError(4, "auth failed")
@@ -481,8 +498,9 @@ func (s *Server) serveCommander(conn transport.Conn, ctl *frame.Control) {
 	}
 	s.clearFail(ip)
 	_ = ctl.Send(proto.TAuthResult, proto.AuthResult{OK: true})
+	cmdr.alias = alias
 	cmdr.authed.Store(true)
-	s.log.Printf("commander authed from %s", cmdr.observed)
+	s.log.Printf("commander %q authed from %s", alias, cmdr.observed)
 
 	for {
 		env, err := ctl.Recv()

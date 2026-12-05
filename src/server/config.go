@@ -15,6 +15,13 @@ type ListenEntry struct {
 	Addr  string `toml:"addr"`
 }
 
+// CommanderCredential is one accepted commander password. Name is a free-form
+// UTF-8 alias used only for logging and maintenance (e.g. "tom", "张三").
+type CommanderCredential struct {
+	Name     string `toml:"name"`
+	Password string `toml:"password"`
+}
+
 // Config mirrors loadable demo/04_she11_server.toml (CLI flags build it too).
 type Config struct {
 	Identity struct {
@@ -30,10 +37,11 @@ type Config struct {
 		Key  string `toml:"key"`
 	} `toml:"tls"`
 	Auth struct {
-		MagicList         []string `toml:"magic_list"`
-		CommanderPassword string   `toml:"commander_password"`
-		MaxWrongAttempts  int      `toml:"max_wrong_attempts"`
-		WrongBanSeconds   int      `toml:"wrong_ban_seconds"`
+		MagicList         []string              `toml:"magic_list"`
+		CommanderPassword string                `toml:"commander_password"` // legacy: single password
+		Commanders        []CommanderCredential `toml:"commander"`          // [[auth.commander]]
+		MaxWrongAttempts  int                   `toml:"max_wrong_attempts"`
+		WrongBanSeconds   int                   `toml:"wrong_ban_seconds"`
 	} `toml:"auth"`
 	Limits struct {
 		MaxCommander     int `toml:"max_commander"`
@@ -46,6 +54,39 @@ type Config struct {
 		Level       string `toml:"level"`
 		DumpArchive *bool  `toml:"dump_archive"` // nil = enabled
 	} `toml:"log"`
+}
+
+// CommanderCredentials returns every password this relay accepts. The legacy
+// single-password field is folded in as an entry named "legacy" so existing
+// configurations keep working without changes.
+func (c *Config) CommanderCredentials() []CommanderCredential {
+	if len(c.Auth.Commanders) > 0 {
+		return c.Auth.Commanders
+	}
+	if c.Auth.CommanderPassword != "" {
+		return []CommanderCredential{{Name: "legacy", Password: c.Auth.CommanderPassword}}
+	}
+	return nil
+}
+
+// ValidateAuth rejects configurations that would leave the relay unable to
+// authenticate a commander, or ambiguous about which alias authenticated.
+func (c *Config) ValidateAuth() error {
+	creds := c.CommanderCredentials()
+	if len(creds) == 0 {
+		return fmt.Errorf("at least one commander password is required")
+	}
+	seen := make(map[string]bool, len(creds))
+	for i, cred := range creds {
+		if cred.Password == "" {
+			return fmt.Errorf("commander credential %d (%q) has an empty password", i, cred.Name)
+		}
+		if seen[cred.Password] {
+			return fmt.Errorf("commander credential %d (%q) reuses a password", i, cred.Name)
+		}
+		seen[cred.Password] = true
+	}
+	return nil
 }
 
 // Defaults fills zero values with defaults.
@@ -87,6 +128,9 @@ func LoadTOML(path string) (*Config, error) {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	c.Defaults()
+	if err := c.ValidateAuth(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	return &c, nil
 }
 
