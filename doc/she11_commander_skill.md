@@ -31,6 +31,7 @@ shell_type = "default"   # exec/start_shell default when caller omits shell_type
 transport  = "auto"      # auto | udp | tcp
 ip_protocol = "auto"     # relay address family: auto|ipv4|ipv6|prefer-ipv4|prefer-ipv6
 timeout    = 10          # per-step seconds: dial, handshake, roster, OPEN, close
+server     = ""          # default relay selector: [[server]] name, addr, or PASS:ADDR
 
 [[server]]               # multiple entries allowed, tried in config order
 name     = "relay-1"
@@ -48,6 +49,7 @@ Known facts:
 - `ip_protocol` controls only commander -> relay dialing. It is a deployment setting, not an MCP tool parameter; change it in TOML or with `--ip-protocol` and restart the process.
 - The `[mcp] mode` field is **ignored**: MCP mode must be started with the `--mcp` flag.
 - Sessions live in the commander process memory only; there is no session recovery. A restarted commander loses every in-memory session.
+- **Relay selection** precedence: per-call MCP `server` argument > CLI `--server` > `[general] server` > every configured relay in config order. A selector may be a `[[server]]` name, its addr, or inline `PASS:ADDR`. Only relay-contacting tools accept `server` (`check_server`, `list_client`, `exec`, `start_shell`, `file_get`, `file_put`, `file_stat`, `file_list`, `file_read`); session-bound tools are pinned to the relay that accepted them. An unknown or malformed selector is a `-32602` protocol error.
 
 ## 3. Starting the MCP server
 

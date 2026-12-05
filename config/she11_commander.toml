@@ -45,6 +45,12 @@ timeout    = 10
 # Default output mode for the CLI; --json overrides it per call.
 json       = false
 
+# Default relay selector for CLI and MCP calls: a [[server]] name, an addr, or
+# an inline "PASS:ADDR". Empty = try every [[server]] entry in config order
+# (legacy behavior). MCP tools accept an optional "server" argument per call;
+# CLI --server overrides this per invocation.
+server     = ""
+
 # -----------------------------------------------------------------------------
 # RELAYS
 # addr points at the relay's COMMANDER plane (2079/2080 in the shipped

@@ -328,7 +328,50 @@ func (c *Commander) remaining(ctx context.Context) time.Duration {
 	return timeout
 }
 
-// ResolveServers returns the effective server list: inline (pass:addr) or config.
+// ResolveSelector resolves one relay selector: a configured [[server]] name,
+// its addr, or an inline PASS:ADDR. Empty returns nil, nil.
+func (c *Commander) ResolveSelector(selector string) ([]ServerConf, error) {
+	selector = strings.TrimSpace(selector)
+	if selector == "" {
+		return nil, nil
+	}
+	for _, s := range c.cfg.Servers {
+		if s.Name == selector || s.Addr == selector {
+			return []ServerConf{s}, nil
+		}
+	}
+	if pass, addr, ok := strings.Cut(selector, ":"); ok && pass != "" && addr != "" {
+		return []ServerConf{{Name: "s1", Addr: addr, Password: pass}}, nil
+	}
+	return nil, fmt.Errorf("server selector %q matches no [[server]] name/addr and is not PASS:ADDR", selector)
+}
+
+// ToolServers resolves the MCP per-call selector first, then [general] server,
+// then every configured relay (legacy behavior).
+func (c *Commander) ToolServers(arg string) ([]ServerConf, error) {
+	if strings.TrimSpace(arg) != "" {
+		servers, err := c.ResolveSelector(arg)
+		if err != nil {
+			return nil, err
+		}
+		if len(servers) > 0 {
+			return servers, nil
+		}
+	}
+	if strings.TrimSpace(c.cfg.General.Server) != "" {
+		servers, err := c.ResolveSelector(c.cfg.General.Server)
+		if err != nil {
+			return nil, err
+		}
+		if len(servers) > 0 {
+			return servers, nil
+		}
+	}
+	return c.cfg.Servers, nil
+}
+
+// ResolveServers returns the effective CLI server list: inline PASS:ADDR,
+// then [general] server, then config. CLI --server wins over the default.
 func (c *Commander) ResolveServers(inline []string) []ServerConf {
 	if len(inline) > 0 {
 		var out []ServerConf
@@ -340,6 +383,11 @@ func (c *Commander) ResolveServers(inline []string) []ServerConf {
 			out = append(out, ServerConf{Name: fmt.Sprintf("s%d", i+1), Addr: addr, Password: pass})
 		}
 		return out
+	}
+	if strings.TrimSpace(c.cfg.General.Server) != "" {
+		if servers, err := c.ResolveSelector(c.cfg.General.Server); err == nil && len(servers) > 0 {
+			return servers
+		}
 	}
 	return c.cfg.Servers
 }

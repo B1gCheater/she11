@@ -19,6 +19,7 @@ The commander connects to configured relays and drives registered devices throug
 ## Capabilities
 
 - **AI-native control**: a built-in MCP server (JSON-RPC 2.0, stdio or loopback HTTP) exposing 12 tools — `check_server`, `list_client`, `exec`, `start_shell`, `shell_write`, `shell_read`, `shell_close`, `file_get`, `file_put`, `file_stat`, `file_list`, `file_read`. All results carry `structuredContent` when a tool produces one.
+- **Per-call relay selection**: CLI `--server PASS:ADDR` and the MCP tools' optional `server` argument (a `[[server]]` name, its addr, or `PASS:ADDR`) choose which relay carries a call; `[general] server` sets the default. Omitted means every configured relay in config order.
 - **Relay-streamed file transfer**: `commander download` / `commander upload` move a single file or a whole directory. Directories are streamed as a tar container and extracted while they arrive; `--compress zstd|gzip` is optional. Every transfer is SHA-256 verified and committed atomically, with `--overwrite` merging into an existing destination. `--rate BYTES` caps one transfer's bandwidth in bytes per second (0 = unlimited).
 - **One-shot exec**: stateless command execution in a fresh process, with real stdout/stderr separation (`exec_pipe`), optional `cwd`/`env`, forced PTY, output budgets, and explicit retry semantics.
 - **Persistent interactive sessions**: PTY shells with incremental reads, raw byte input, Ctrl-C, and shell-integration completion markers.

@@ -491,12 +491,20 @@ var fileReadOutputSchema = map[string]interface{}{
 	"required": []string{"ok", "client_id", "path", "kind", "bytes", "encoding", "content", "truncated"},
 }
 
+var mcpServerArgSchema = map[string]interface{}{
+	"type": "string",
+	"description": "Optional relay selector for this call: a configured [[server]] name, its addr, or PASS:ADDR. " +
+		"Overrides [general] server. Omit to use the commander default (general.server, else config order).",
+}
+
 var mcpTools = []map[string]interface{}{
 	{
 		"name": "check_server",
 		"description": "Probe she11 relay health: reachability, registered client count, uptime. " +
 			"Runs an authenticated status RPC per configured relay, so 'ok' means authenticated, not merely TCP-open.",
-		"inputSchema":  map[string]interface{}{"type": "object", "properties": map[string]interface{}{}},
+		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+			"server": mcpServerArgSchema,
+		}},
 		"outputSchema": checkServerOutputSchema,
 	},
 	{
@@ -505,7 +513,9 @@ var mcpTools = []map[string]interface{}{
 			"One physical device can register two transport connections (QUIC+TCP) yet appear once here; " +
 			"server-side counts are connections and can exceed this roster. " +
 			"Partial relay failures are reported alongside the rows instead of failing the call.",
-		"inputSchema":  map[string]interface{}{"type": "object", "properties": map[string]interface{}{}},
+		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+			"server": mcpServerArgSchema,
+		}},
 		"outputSchema": listClientOutputSchema,
 	},
 	{
@@ -520,6 +530,7 @@ var mcpTools = []map[string]interface{}{
 			"shell_type": map[string]interface{}{"type": "string",
 				"enum":        []string{"pwsh", "powershell", "cmd", "fish", "zsh", "bash", "sh", "default"},
 				"description": "Shell to launch. 'default' picks the best available on that client. Omit to use the commander-configured default."},
+			"server": mcpServerArgSchema,
 		}, "required": []string{"client_id"}},
 		"outputSchema": startShellOutputSchema,
 	},
@@ -597,6 +608,7 @@ var mcpTools = []map[string]interface{}{
 				"description": "Environment overrides for this command only, merged into the client's inherited environment (PATH is preserved). Requires the non-PTY backend like cwd."},
 			"tty": map[string]interface{}{"type": "boolean", "default": false,
 				"description": "true forces the legacy PTY backend, which merges stdout/stderr and reports both channel fields as null. Useful for programs that require a console."},
+			"server": mcpServerArgSchema,
 		}, "required": []string{"client_id", "command"}},
 		"outputSchema": execOutputSchema,
 	},
@@ -615,6 +627,7 @@ var mcpTools = []map[string]interface{}{
 			"compress":    map[string]interface{}{"type": "string", "enum": []string{"none", "zstd", "gzip"}, "description": "Stream compression. Defaults to the commander configuration."},
 			"overwrite":   map[string]interface{}{"type": "boolean", "default": false, "description": "Overwrite existing destination files (merge for directories, never deleting destination-only files)."},
 			"max_size":    map[string]interface{}{"type": "integer", "minimum": 0, "maximum": math.MaxInt32, "description": "Receiver-side size cap in bytes; 0 uses the commander configuration."},
+			"server":      mcpServerArgSchema,
 		}, "required": []string{"client_id", "remote_path"}},
 		"outputSchema": fileTransferOutputSchema,
 	},
@@ -633,6 +646,7 @@ var mcpTools = []map[string]interface{}{
 			"compress":    map[string]interface{}{"type": "string", "enum": []string{"none", "zstd", "gzip"}, "description": "Stream compression. Defaults to the commander configuration."},
 			"overwrite":   map[string]interface{}{"type": "boolean", "default": false, "description": "Overwrite existing destination files (merge for directories, never deleting destination-only files)."},
 			"max_size":    map[string]interface{}{"type": "integer", "minimum": 0, "maximum": math.MaxInt32, "description": "Receiver-side size cap in bytes; 0 uses the commander configuration."},
+			"server":      mcpServerArgSchema,
 		}, "required": []string{"client_id", "local_path", "remote_path"}},
 		"outputSchema": fileTransferOutputSchema,
 	},
@@ -644,6 +658,7 @@ var mcpTools = []map[string]interface{}{
 		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
 			"client_id": map[string]interface{}{"type": "string", "description": "Client id: full value, or a unique prefix across the merged fleet."},
 			"path":      map[string]interface{}{"type": "string", "description": "Path on the target client (absolute or client-relative)."},
+			"server":    mcpServerArgSchema,
 		}, "required": []string{"client_id", "path"}},
 		"outputSchema": fileStatOutputSchema,
 	},
@@ -657,6 +672,7 @@ var mcpTools = []map[string]interface{}{
 			"path":      map[string]interface{}{"type": "string", "description": "Directory path on the target client."},
 			"offset":    map[string]interface{}{"type": "integer", "default": 0, "minimum": 0, "maximum": 1000000, "description": "First entry index."},
 			"limit":     map[string]interface{}{"type": "integer", "default": 200, "minimum": 1, "maximum": 1000, "description": "Maximum entries in one page."},
+			"server":    mcpServerArgSchema,
 		}, "required": []string{"client_id", "path"}},
 		"outputSchema": fileListOutputSchema,
 	},
@@ -670,6 +686,7 @@ var mcpTools = []map[string]interface{}{
 			"client_id": map[string]interface{}{"type": "string", "description": "Client id: full value, or a unique prefix across the merged fleet."},
 			"path":      map[string]interface{}{"type": "string", "description": "Regular-file path on the target client."},
 			"max_bytes": map[string]interface{}{"type": "integer", "default": 65536, "minimum": 1, "maximum": 1048576, "description": "Cap on returned bytes (head is kept; 1 MiB hard maximum)."},
+			"server":    mcpServerArgSchema,
 		}, "required": []string{"client_id", "path"}},
 		"outputSchema": fileReadOutputSchema,
 	},
@@ -870,6 +887,10 @@ func (c *Commander) mcpHandleContext(ctx context.Context, req *rpcRequest) (resp
 			resp.Error = &rpcError{Code: -32602, Message: err.Error()}
 			return resp
 		}
+		if err := c.validateToolServerArg(call.Name, call.Arguments); err != nil {
+			resp.Error = &rpcError{Code: -32602, Message: err.Error()}
+			return resp
+		}
 		result := c.mcpCallContext(ctx, call.Name, call.Arguments)
 		content := map[string]interface{}{"type": "text", "text": result.text}
 		res := map[string]interface{}{"content": []interface{}{content}}
@@ -915,6 +936,41 @@ func mcpIntegerValue(value interface{}) (float64, bool) {
 	return 0, false
 }
 
+// mcpToolTakesServer reports which tools accept a per-call relay selector.
+// Session-bound tools (shell_write/read/close) do not: their relay was fixed
+// when start_shell opened the session.
+func mcpToolTakesServer(name string) bool {
+	switch name {
+	case "check_server", "list_client", "exec", "start_shell",
+		"file_get", "file_put", "file_stat", "file_list", "file_read":
+		return true
+	}
+	return false
+}
+
+// validateToolServerArg turns an unknown or malformed selector into -32602
+// before dispatch. Empty means "use the commander default".
+func (c *Commander) validateToolServerArg(name string, args map[string]interface{}) error {
+	if !mcpToolTakesServer(name) {
+		return nil
+	}
+	selector, _ := args["server"].(string)
+	if strings.TrimSpace(selector) == "" {
+		return nil
+	}
+	_, err := c.ResolveSelector(selector)
+	return err
+}
+
+// toolServers resolves the effective relay list for one tool call.
+func (c *Commander) toolServers(name string, args map[string]interface{}) ([]ServerConf, error) {
+	if !mcpToolTakesServer(name) {
+		return c.cfg.Servers, nil
+	}
+	selector, _ := args["server"].(string)
+	return c.ToolServers(selector)
+}
+
 func mcpValidateToolArgs(name string, args map[string]interface{}) error {
 	var required []string
 	switch name {
@@ -945,6 +1001,11 @@ func mcpValidateToolArgs(name string, args map[string]interface{}) error {
 	if value, exists := args["shell_type"]; exists {
 		if s, ok := value.(string); !ok || strings.TrimSpace(s) == "" {
 			return fmt.Errorf("shell_type must be a nonempty string")
+		}
+	}
+	if value, exists := args["server"]; exists {
+		if _, ok := value.(string); !ok {
+			return fmt.Errorf("server must be a string")
 		}
 	}
 	// The bound below is also the maximum every integer inputSchema may
@@ -1061,6 +1122,10 @@ func (c *Commander) mcpCallContext(ctx context.Context, name string, args map[st
 	if err := mcpValidateToolArgs(name, args); err != nil {
 		return mcpErr(err.Error())
 	}
+	servers, err := c.toolServers(name, args)
+	if err != nil {
+		return mcpErr(err.Error())
+	}
 	str := func(k, def string) string {
 		if v, ok := args[k].(string); ok {
 			return v
@@ -1078,7 +1143,7 @@ func (c *Commander) mcpCallContext(ctx context.Context, name string, args map[st
 	}
 	switch name {
 	case "check_server":
-		rows, reachable := c.probeServers(c.cfg.Servers)
+		rows, reachable := c.probeServers(servers)
 		servers := make([]map[string]interface{}, 0, len(rows))
 		for _, row := range rows {
 			servers = append(servers, map[string]interface{}{
@@ -1099,7 +1164,7 @@ func (c *Commander) mcpCallContext(ctx context.Context, name string, args map[st
 		b, _ := json.Marshal(structured)
 		return mcpToolResult{text: string(b), isErr: reachable == 0, structured: structured}
 	case "list_client":
-		text, structured, err := c.mcpCollectClientList()
+		text, structured, err := c.mcpCollectClientList(servers)
 		if err != nil {
 			// Keep the roster schema satisfied on failure too: an empty roster
 			// plus a code says "I could not ask", which is not the same fact as
@@ -1116,7 +1181,7 @@ func (c *Commander) mcpCallContext(ctx context.Context, name string, args map[st
 	case "start_shell":
 		// shell_type is forwarded as given, empty included: an omitted value
 		// must reach the configured default rather than a hardcoded one.
-		sess, err := c.mcpOpenSession(str("client_id", ""), str("shell_type", ""))
+		sess, err := c.mcpOpenSession(servers, str("client_id", ""), str("shell_type", ""))
 		if err != nil {
 			return mcpToolResult{
 				text:  "start_shell failed: " + err.Error(),
@@ -1189,7 +1254,7 @@ func (c *Commander) mcpCallContext(ctx context.Context, name string, args map[st
 			// Deterministic order keeps tests and logs stable.
 			sort.Strings(env)
 		}
-		res, err := c.execCapture(c.cfg.Servers, str("client_id", ""), str("shell_type", ""), execOptions{
+		res, err := c.execCapture(servers, str("client_id", ""), str("shell_type", ""), execOptions{
 			Command: str("command", ""),
 			Cwd:     str("cwd", ""),
 			Env:     env,
@@ -1243,7 +1308,7 @@ func (c *Commander) mcpCallContext(ctx context.Context, name string, args map[st
 			}
 			local = filepath.Join(dir, base)
 		}
-		res, err := c.transferDownload(c.cfg.Servers, str("client_id", ""), remote, local, opts, nil)
+		res, err := c.transferDownload(servers, str("client_id", ""), remote, local, opts, nil)
 		if err != nil && tempDir != "" {
 			// A failed transfer has no usable destination to report, so the
 			// throwaway directory must not accumulate on the commander host.
@@ -1258,7 +1323,7 @@ func (c *Commander) mcpCallContext(ctx context.Context, name string, args map[st
 			Quiet:     true,
 			Context:   ctx,
 		}
-		res, err := c.transferUpload(c.cfg.Servers, str("client_id", ""),
+		res, err := c.transferUpload(servers, str("client_id", ""),
 			str("local_path", ""), str("remote_path", ""), opts, nil)
 		return fileToolResult(res, err)
 	case "file_stat", "file_list", "file_read":
@@ -1267,7 +1332,7 @@ func (c *Commander) mcpCallContext(ctx context.Context, name string, args map[st
 			"file_list": proto.ModeFileList,
 			"file_read": proto.ModeFileRead,
 		}
-		id, data, err := c.inspectFile(c.cfg.Servers, str("client_id", ""), modes[name],
+		id, data, err := c.inspectFile(servers, str("client_id", ""), modes[name],
 			str("path", ""), InspectOptions{
 				Offset:   num("offset", 0),
 				Limit:    num("limit", 200),
@@ -1382,8 +1447,8 @@ func execStructured(res *execResult, raw bool, maxOutput int) map[string]interfa
 	return out
 }
 
-func (c *Commander) mcpOpenSession(clientID, shellType string) (*mcpSession, error) {
-	lc, realID, err := c.pickTarget(c.cfg.Servers, clientID, c.cfg.General.Transport)
+func (c *Commander) mcpOpenSession(servers []ServerConf, clientID, shellType string) (*mcpSession, error) {
+	lc, realID, err := c.pickTarget(servers, clientID, c.cfg.General.Transport)
 	if err != nil {
 		return nil, err
 	}
@@ -1858,10 +1923,10 @@ func mcpForgetSession(s *mcpSession) {
 // rows. The text keeps its line-oriented shape because callers locate a client
 // by matching a line's leading id; the structured rows carry the detail text
 // cannot express (per-relay sightings, session capacity).
-func (c *Commander) mcpCollectClientList() (string, map[string]interface{}, error) {
+func (c *Commander) mcpCollectClientList(servers []ServerConf) (string, map[string]interface{}, error) {
 	// Snapshots are used directly rather than via queryClients so that
 	// per-relay sightings survive the merge. Same three steps, same result.
-	snapshots := c.clientSnapshots(c.cfg.Servers, c.cfg.General.Transport)
+	snapshots := c.clientSnapshots(servers, c.cfg.General.Transport)
 	defer closeSnapshots(snapshots, nil)
 	clients, failures, err := mergeSnapshots(snapshots)
 	if err != nil {

@@ -3,6 +3,7 @@ package commander
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 
@@ -26,6 +27,11 @@ type Config struct {
 		IPProtocol string `toml:"ip_protocol"`
 		Timeout    int    `toml:"timeout"`
 		JSON       bool   `toml:"json"`
+		// Server is the default relay selector: a [[server]] name, an addr, or
+		// an inline PASS:ADDR. Empty keeps the legacy "all relays, config
+		// order" behavior. Per-invocation CLI --server and the MCP "server"
+		// tool argument override it.
+		Server string `toml:"server"`
 	} `toml:"general"`
 	Servers  []ServerConf `toml:"server"`
 	Transfer struct {
@@ -99,7 +105,28 @@ func (c *Config) Validate() error {
 	if c.Transfer.Rate < 0 {
 		return fmt.Errorf("transfer.rate must be >= 0")
 	}
+	if err := validateServerSelector(c.General.Server, c.Servers); err != nil {
+		return err
+	}
 	return nil
+}
+
+// validateServerSelector accepts empty (no default), a configured relay
+// name/addr, or an inline PASS:ADDR specification.
+func validateServerSelector(selector string, servers []ServerConf) error {
+	selector = strings.TrimSpace(selector)
+	if selector == "" {
+		return nil
+	}
+	for _, s := range servers {
+		if s.Name == selector || s.Addr == selector {
+			return nil
+		}
+	}
+	if pass, addr, ok := strings.Cut(selector, ":"); ok && pass != "" && addr != "" {
+		return nil
+	}
+	return fmt.Errorf("general.server %q must match a [[server]] name/addr or be PASS:ADDR", selector)
 }
 
 // LoadTOML reads the commander config.
