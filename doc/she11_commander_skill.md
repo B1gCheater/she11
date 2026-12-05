@@ -140,7 +140,7 @@ The roster merges and dedupes across all configured relays; one device may be se
 
 ## 7. Tool reference
 
-Tool results normally carry `structuredContent` plus a `content[].text` compatibility layer, but `structuredContent` is attached only when non-nil: bare `mcpErr` results (e.g. an unknown tool or a local `file_get` temp-dir failure) have none. `error_code` is the stable machine code; `error` is human text — never parse `error` for decisions.
+Tool results normally carry `structuredContent` plus a `content[].text` compatibility layer, but `structuredContent` is attached only when non-nil: bare `mcpErr` results (e.g. a local `file_get` temp-dir failure) have none. An unknown tool name is rejected earlier as JSON-RPC `-32602` by argument validation, so it never produces a tool result at all. `error_code` is the stable machine code; `error` is human text — never parse `error` for decisions.
 
 ### 7.1 `check_server` — relay health
 
@@ -267,7 +267,7 @@ Semantics:
 - Silence ≠ completion: a program pausing longer than `quiet_ms` is indistinguishable from a finished one.
 - `command_done=true` only when a complete OSC `133;D` (BEL or `ESC \` terminated) appears in the raw stream; without shell integration it stays false — a known boundary.
 - Unread-output cap: newest 1 MiB; dropped bytes land in `discarded_bytes`.
-- After natural session exit, the last output stays readable for up to 5 minutes.
+- After natural session exit, the last output is normally dropped as soon as a `shell_read` reports `session_exited`; later reads and `shell_close` then return `session_not_found`. The 5-minute retention applies only when no read observes the exit.
 
 ### 7.7 `shell_close` — teardown
 

@@ -86,7 +86,10 @@ symlinks     = "skip"    # skip | keep
 # -----------------------------------------------------------------------------
 # MCP - how AI clients reach this commander.
 #
-#   off   : plain CLI only.
+# IMPORTANT: the `mode` field below is informational only and is IGNORED by
+# the binary. MCP actually starts only when you pass --mcp stdio or --mcp http
+# on the command line; without that flag the commander stays a plain CLI.
+#
 #   stdio : zero-port JSON-RPC over stdin/stdout; recommended for a local AI.
 #           No token is used.
 #   http  : plain HTTP POST /mcp on the loopback address below. Requires the
@@ -94,6 +97,6 @@ symlinks     = "skip"    # skip | keep
 #           endpoint; never expose it to the network without TLS in front.
 # -----------------------------------------------------------------------------
 [mcp]
-mode   = "off"
+mode   = "off"                # ignored; use the --mcp flag
 listen = "127.0.0.1:8899"     # http mode only
 token  = ""                   # http mode only; empty means no authentication

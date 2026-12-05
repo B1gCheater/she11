@@ -393,8 +393,10 @@ def commander_help() -> str:
         para("Android/Termux: Go's resolver cannot use Android's netd; build with --dns or --doh "
              "so relay hostnames resolve. Without it, use IP literals in the commander TOML."),
         H("RUNTIME CONFIGURATION"),
-        para("servers, the commander password, the default shell and MCP mode come from "
-             "she11_commander.toml or CLI flags. The certificate is the only build-time input."),
+        para("servers, the commander password and the default shell come from "
+             "she11_commander.toml or CLI flags. MCP mode is selected at runtime with "
+             "--mcp stdio|http; the [mcp] mode field in the TOML is ignored. "
+             "The certificate is the only build-time input."),
         para("Add --gen-config to the build to drop a fully commented starting point next to "
              "the binary. Its server address and password are placeholders."),
         H("EXAMPLE"),
