@@ -248,6 +248,14 @@ func (c *Commander) execCapture(servers []ServerConf, target, shellType string, 
 	}
 	stm, sid, err := c.openSession(lc, o)
 	if err != nil {
+		if isSubmittedOpenError(err) {
+			// open_result was acknowledged, so the command may already be
+			// running even though attaching to its stream failed. Its outcome
+			// is unknown: never offer this attempt as safe to retry.
+			return &execResult{State: execLost, Shell: shellType, ClientID: clientID,
+				Backend: backend, DurationMs: time.Since(start).Milliseconds(),
+				Error: err.Error(), ErrorCode: errCodeOf(err), SafeToRetry: false}, err
+		}
 		return notStarted(err)
 	}
 	var closeOnce sync.Once

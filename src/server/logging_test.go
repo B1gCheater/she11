@@ -9,6 +9,25 @@ import (
 	"testing"
 )
 
+func TestSessionDumpSanitizesShellName(t *testing.T) {
+	folder := t.TempDir()
+	dump, err := NewLogger(folder, "info", false).SessionDump("../../tmp/evil", "sid1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dump.Close()
+	dir := filepath.Join(folder, "shell_dump")
+	if filepath.Dir(dump.path) != dir {
+		t.Fatalf("dump escaped %q: %q", dir, dump.path)
+	}
+	if name := filepath.Base(dump.path); strings.Contains(name, "..") || !strings.HasSuffix(name, "_sid1234.log") {
+		t.Fatalf("unsafe dump name %q", name)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "..", "tmp", "evil_sid1234.log")); err == nil {
+		t.Fatal("created a dump file outside the log folder")
+	}
+}
+
 func TestConcurrentSessionDumpPreservesBothDirections(t *testing.T) {
 	folder := t.TempDir()
 	dump, err := NewLogger(folder, "info", false).SessionDump("cmd", "test1234")

@@ -124,6 +124,12 @@ func List(path string, offset, limit int) (*ListResult, error) {
 		return nil, err
 	}
 	total := len(des)
+	// An offset beyond the end is an empty page, not a negative slice capacity.
+	// Callers relay this value straight from the network, so it must be clamped
+	// here rather than trusted.
+	if offset > total {
+		offset = total
+	}
 	out := make([]Entry, 0, min(limit, total-offset))
 	for i := offset; i < total && len(out) < limit; i++ {
 		de := des[i]

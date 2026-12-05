@@ -15,7 +15,10 @@ func TestLookupNetIPUsesBuildTimeResolver(t *testing.T) {
 		Plain:   []string{"127.0.0.1:1"},
 		Timeout: 200 * time.Millisecond,
 	}}
-	if _, err := c.lookupNetIP(context.Background(), "ip", "localhost"); err == nil {
+	// Use a reserved name that cannot be answered from /etc/hosts: "localhost"
+	// is resolved locally before any DNS query, so it never exercises the
+	// injected dead resolver and makes this test depend on the host's hosts file.
+	if _, err := c.lookupNetIP(context.Background(), "ip", "example.invalid"); err == nil {
 		t.Fatal("injected resolver failure unexpectedly fell back to system DNS")
 	}
 

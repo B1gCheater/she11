@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -79,6 +80,24 @@ type DumpWriter struct {
 	path   string // "" when dumps are disabled
 }
 
+// dumpName keeps a commander-supplied shell value inside shell_dump/. Only
+// simple identifiers survive; separators and other punctuation become '_'.
+func dumpName(shell string) string {
+	var b strings.Builder
+	for _, r := range shell {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "unknown"
+	}
+	return b.String()
+}
+
 // SessionDump opens the dump file for a session.
 func (l *Logger) SessionDump(shell, sid string) (*DumpWriter, error) {
 	if l.folder == "" {
@@ -88,7 +107,7 @@ func (l *Logger) SessionDump(shell, sid string) (*DumpWriter, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	name := fmt.Sprintf("%s_%s.log", shell, sid)
+	name := fmt.Sprintf("%s_%s.log", dumpName(shell), sid)
 	path := filepath.Join(dir, name)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {

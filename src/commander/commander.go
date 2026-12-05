@@ -5,6 +5,7 @@ package commander
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -712,6 +713,23 @@ func waitFor(ctl *frame.Control, types ...string) (*proto.Envelope, error) {
 }
 
 // openSession performs OPEN and waits for the paired data stream.
+// submittedOpenError marks an OPEN failure that occurred after the relay had
+// already answered open_result. The relay only answers after the client sent
+// session_accept, so the process may be running even though the commander
+// failed to attach to its data stream. Such an attempt must never be labeled
+// not_started / safe_to_retry by callers.
+type submittedOpenError struct{ err error }
+
+func (e *submittedOpenError) Error() string { return e.err.Error() }
+func (e *submittedOpenError) Unwrap() error { return e.err }
+
+func isSubmittedOpenError(err error) bool {
+	var s *submittedOpenError
+	return errors.As(err, &s)
+}
+
+func submittedOpen(err error) error { return &submittedOpenError{err: err} }
+
 func (c *Commander) openSession(lc *liveConn, o proto.Open) (transport.Stream, string, error) {
 	stm, res, err := c.openSessionResult(lc, o)
 	if err != nil {
@@ -773,31 +791,33 @@ func (c *Commander) openSessionResult(lc *liveConn, o proto.Open) (transport.Str
 	}
 	env, err := waitFor(lc.ctl, proto.TOpenResult)
 	if err != nil {
-		return nil, nil, err
+		// The result may have been lost after the client accepted OPEN.
+		return nil, nil, submittedOpen(err)
 	}
 	res, err := proto.Decode[proto.OpenResult](env)
 	if err != nil {
-		return nil, nil, fmt.Errorf("invalid open_result: %w", err)
+		return nil, nil, submittedOpen(fmt.Errorf("invalid open_result: %w", err))
 	}
 	if !res.OK {
+		// A clean protocol rejection means nothing was started.
 		return nil, nil, &openError{code: res.Code, reason: res.Reason}
 	}
 	if len(res.SessionID) != 8 {
-		return nil, nil, fmt.Errorf("invalid session id in open_result")
+		return nil, nil, submittedOpen(fmt.Errorf("invalid session id in open_result"))
 	}
 	// wait for the data stream
 	select {
 	case p := <-streamCh:
 		if p.err != nil {
-			return nil, nil, fmt.Errorf("accept session stream: %w", p.err)
+			return nil, nil, submittedOpen(fmt.Errorf("accept session stream: %w", p.err))
 		}
 		if p.sid == res.SessionID {
 			return p.stm, &res, nil
 		}
 		_ = p.stm.Close()
-		return nil, nil, fmt.Errorf("session stream mismatch (%s != %s)", p.sid, res.SessionID)
+		return nil, nil, submittedOpen(fmt.Errorf("session stream mismatch (%s != %s)", p.sid, res.SessionID))
 	case <-ctx.Done():
-		return nil, nil, fmt.Errorf("timeout waiting for session stream")
+		return nil, nil, submittedOpen(fmt.Errorf("timeout waiting for session stream"))
 	}
 }
 

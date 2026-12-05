@@ -76,13 +76,40 @@ func attachJob(pid int) (windows.Handle, error) {
 }
 
 func buildCommandLine(shell string, args []string) string {
+	// CommandLineToArgvW rules: a run of backslashes before a quote must be
+	// doubled, and the quote itself escaped. Quoting only the shell path (the
+	// old behavior) let a command containing spaces be re-split into several
+	// arguments before it reached shells such as Git Bash.
 	quote := func(s string) string {
-		if strings.ContainsAny(s, " \t\"") {
-			return "\"" + strings.ReplaceAll(s, "\"", "\\\"") + "\""
+		if s != "" && !strings.ContainsAny(s, " \t\"") && !strings.HasSuffix(s, "\\") {
+			return s
 		}
-		return s
+		var b strings.Builder
+		b.WriteByte('"')
+		slashes := 0
+		for _, r := range s {
+			if r == '\\' {
+				slashes++
+				continue
+			}
+			if r == '"' {
+				b.WriteString(strings.Repeat("\\", slashes*2+1))
+				b.WriteByte('"')
+			} else {
+				b.WriteString(strings.Repeat("\\", slashes))
+				b.WriteRune(r)
+			}
+			slashes = 0
+		}
+		b.WriteString(strings.Repeat("\\", slashes*2))
+		b.WriteByte('"')
+		return b.String()
 	}
-	parts := append([]string{quote(shell)}, args...)
+	parts := make([]string, 0, len(args)+1)
+	parts = append(parts, quote(shell))
+	for _, a := range args {
+		parts = append(parts, quote(a))
+	}
 	return strings.Join(parts, " ")
 }
 

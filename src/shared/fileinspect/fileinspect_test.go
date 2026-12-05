@@ -8,6 +8,29 @@ import (
 	"testing"
 )
 
+func TestListOffsetPastEndReturnsEmptyPage(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a", "b"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, offset := range []int{2, 3, 1_000_000} {
+		page, err := List(dir, offset, 10)
+		if err != nil {
+			t.Fatalf("List(offset=%d): %v", offset, err)
+		}
+		if page.Total != 2 || len(page.Entries) != 0 || page.Truncated || page.NextOffset != 0 {
+			t.Fatalf("offset=%d page = %+v", offset, page)
+		}
+	}
+	empty := t.TempDir()
+	page, err := List(empty, 1_000_000, 10)
+	if err != nil || page.Total != 0 || len(page.Entries) != 0 {
+		t.Fatalf("empty dir: page=%+v err=%v", page, err)
+	}
+}
+
 func TestStatListRead(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "a.txt")

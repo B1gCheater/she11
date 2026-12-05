@@ -80,6 +80,7 @@ type Server struct {
 	failByIP map[string]*ipRec
 
 	sessionsTotal atomic.Int32
+	commanders    atomic.Int32 // live commander connections (authed or not)
 	started       time.Time
 	listeners     []transport.ListenerHandle
 }
@@ -432,6 +433,12 @@ func (s *Server) clearFail(ip string) {
 
 func (s *Server) passwordOK(got string) bool {
 	want := s.cfg.Auth.CommanderPassword
+	// An empty configured password must never authenticate anyone. CLI mode
+	// rejects it at startup, but TOML mode used to skip that check; fail closed
+	// at the auth point as well so a placeholder config cannot open the fleet.
+	if want == "" {
+		return false
+	}
 	// constant-time (equal lengths padded)
 	a := make([]byte, len(want))
 	b := make([]byte, len(got))
@@ -446,12 +453,11 @@ func (s *Server) serveCommander(conn transport.Conn, ctl *frame.Control) {
 		conn.CloseWithError(4, "banned")
 		return
 	}
-	if s.cfg.Limits.MaxCommander > 0 {
-		if s.sessionCount(planeCommander) >= s.cfg.Limits.MaxCommander {
-			conn.CloseWithError(5, "too many commanders")
-			return
-		}
+	if !s.reserveCommanderSlot() {
+		conn.CloseWithError(5, "too many commanders")
+		return
 	}
+	defer s.commanders.Add(-1)
 	cmdr := &commanderHandle{conn: conn, ctl: ctl, observed: conn.RemoteAddr().String()}
 	if err := ctl.Send(proto.THelloAck, proto.HelloAck{
 		ServerName: s.cfg.Identity.Name,
@@ -527,8 +533,23 @@ func (s *Server) serveCommander(conn transport.Conn, ctl *frame.Control) {
 	}
 }
 
-func (s *Server) sessionCount(_ string) int {
-	return int(s.sessionsTotal.Load())
+// reserveCommanderSlot limits live commander connections, not relay sessions.
+// The compare-and-swap keeps the check and the increment atomic so concurrent
+// dials cannot all slip past the limit.
+func (s *Server) reserveCommanderSlot() bool {
+	limit := s.cfg.Limits.MaxCommander
+	if limit <= 0 {
+		return true
+	}
+	for {
+		n := s.commanders.Load()
+		if int(n) >= limit {
+			return false
+		}
+		if s.commanders.CompareAndSwap(n, n+1) {
+			return true
+		}
+	}
 }
 
 func (s *Server) sendClientList(cmdr *commanderHandle) {

@@ -353,17 +353,6 @@ func runTransferCommand(kind string, argv []string) int {
 	// process exits 130 without waiting for the QUIC idle timeout.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if forceTCP && forceUDP {
-		fmt.Fprintln(os.Stderr, "--tcp and --udp are mutually exclusive")
-		return 2
-	}
-	forceProto := ""
-	if forceTCP {
-		forceProto = "tcp"
-	}
-	if forceUDP {
-		forceProto = "udp"
-	}
 
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "rate" {
@@ -415,11 +404,76 @@ func runTransferCommand(kind string, argv []string) int {
 				return 2
 			}
 			rateSet = true
+		case rest[i] == "-c" || rest[i] == "--config":
+			if i+1 >= len(rest) {
+				fmt.Fprintln(os.Stderr, "--config requires a value")
+				return 2
+			}
+			i++
+			configPath = rest[i]
+		case strings.HasPrefix(rest[i], "--config="):
+			configPath = strings.TrimPrefix(rest[i], "--config=")
+		case strings.HasPrefix(rest[i], "-c="):
+			configPath = strings.TrimPrefix(rest[i], "-c=")
+		case rest[i] == "--timeout":
+			if i+1 >= len(rest) {
+				fmt.Fprintln(os.Stderr, "--timeout requires a value")
+				return 2
+			}
+			i++
+			if _, err := fmt.Sscan(rest[i], &timeoutSec); err != nil || timeoutSec < 0 {
+				fmt.Fprintln(os.Stderr, "--timeout must be a non-negative integer")
+				return 2
+			}
+		case strings.HasPrefix(rest[i], "--timeout="):
+			if _, err := fmt.Sscan(strings.TrimPrefix(rest[i], "--timeout="), &timeoutSec); err != nil || timeoutSec < 0 {
+				fmt.Fprintln(os.Stderr, "--timeout must be a non-negative integer")
+				return 2
+			}
+		case rest[i] == "--ip-protocol":
+			if i+1 >= len(rest) {
+				fmt.Fprintln(os.Stderr, "--ip-protocol requires a value")
+				return 2
+			}
+			i++
+			ipProtocol = rest[i]
+		case strings.HasPrefix(rest[i], "--ip-protocol="):
+			ipProtocol = strings.TrimPrefix(rest[i], "--ip-protocol=")
+		case rest[i] == "--server":
+			if i+1 >= len(rest) {
+				fmt.Fprintln(os.Stderr, "--server requires a value")
+				return 2
+			}
+			i++
+			serverArgs = rest[i]
+		case strings.HasPrefix(rest[i], "--server="):
+			serverArgs = strings.TrimPrefix(rest[i], "--server=")
+		case rest[i] == "--tcp":
+			forceTCP = true
+		case rest[i] == "--udp":
+			forceUDP = true
+		case rest[i] == "-h" || rest[i] == "--help":
+			help = true
 		case rest[i] == "-j" || rest[i] == "--json":
 			jsonOut = true
 		default:
 			pos = append(pos, rest[i])
 		}
+	}
+	if help {
+		fmt.Print(transferUsage(kind))
+		return 0
+	}
+	if forceTCP && forceUDP {
+		fmt.Fprintln(os.Stderr, "--tcp and --udp are mutually exclusive")
+		return 2
+	}
+	forceProto := ""
+	if forceTCP {
+		forceProto = "tcp"
+	}
+	if forceUDP {
+		forceProto = "udp"
 	}
 	var target, local, remote string
 	switch kind {

@@ -1230,11 +1230,13 @@ func (c *Commander) mcpCallContext(ctx context.Context, name string, args map[st
 		}
 		remote := str("remote_path", "")
 		local := str("local_path", "")
+		tempDir := ""
 		if local == "" {
 			dir, err := os.MkdirTemp("", "she11-get-*")
 			if err != nil {
 				return mcpErr("file_get: " + err.Error())
 			}
+			tempDir = dir
 			base := filepath.Base(strings.TrimRight(remote, "/\\"))
 			if base == "" || base == "." || base == string(filepath.Separator) {
 				base = "download"
@@ -1242,6 +1244,11 @@ func (c *Commander) mcpCallContext(ctx context.Context, name string, args map[st
 			local = filepath.Join(dir, base)
 		}
 		res, err := c.transferDownload(c.cfg.Servers, str("client_id", ""), remote, local, opts, nil)
+		if err != nil && tempDir != "" {
+			// A failed transfer has no usable destination to report, so the
+			// throwaway directory must not accumulate on the commander host.
+			_ = os.RemoveAll(tempDir)
+		}
 		return fileToolResult(res, err)
 	case "file_put":
 		opts := TransferOptions{

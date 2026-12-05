@@ -12,6 +12,19 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestBuildCommandLineQuotesArguments(t *testing.T) {
+	got := buildCommandLine(`C:\Program Files\Git\bin\bash.exe`, []string{"-lc", "echo hello"})
+	want := `"C:\Program Files\Git\bin\bash.exe" -lc "echo hello"`
+	if got != want {
+		t.Fatalf("command line = %q, want %q", got, want)
+	}
+	got = buildCommandLine("cmd.exe", []string{"/c", `echo "x y"`})
+	want = `cmd.exe /c "echo \"x y\""`
+	if got != want {
+		t.Fatalf("command line = %q, want %q", got, want)
+	}
+}
+
 func TestCloseUnblocksConPTYReaderAfterExit(t *testing.T) {
 	s, err := Start(os.Getenv("ComSpec"), []string{"/Q", "/C", "echo FINAL_MARK & exit /b 42"}, os.Environ(), 100, 30)
 	if err != nil {
