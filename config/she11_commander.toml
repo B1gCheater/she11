@@ -60,7 +60,8 @@ name     = "relay-1"
 # ".invalid" is a reserved TLD that never resolves: replace with the real relay
 # hostname or IP, e.g. "relay.example.com:2079".
 addr     = "relay.invalid:2079"
-# Must equal the relay's auth.commander_password.
+# Must match one of the relay's [[auth.commander]] passwords (or the legacy
+# auth.commander_password). Use the one assigned to this operator.
 password = "CHANGE-ME-commander-password"
 
 # Add more relays the same way:

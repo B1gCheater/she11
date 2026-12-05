@@ -23,7 +23,7 @@ The commander connects to configured relays and drives devices through **12 MCP 
 
 ## 2. Prerequisites and configuration
 
-Required: a `she11_commander` binary and a TOML config with at least one `[[server]]` entry. Relay `addr` points at the relay's **commander plane** (not the client plane); `password` must equal the relay's `auth.commander_password`.
+Required: a `she11_commander` binary and a TOML config with at least one `[[server]]` entry. Relay `addr` points at the relay's **commander plane** (not the client plane); `password` must be one of the relay's `[[auth.commander]]` passwords (or the legacy `auth.commander_password`). Each entry has a UTF-8 alias used in server logs; revoking an operator means removing their entry and restarting the relay.
 
 ```toml
 [general]

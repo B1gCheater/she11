@@ -72,18 +72,34 @@ key  = "./server.key"
 #             use one long random string per fleet and rotate by building new
 #             clients.
 #
-# commander_password: every commander must send exactly this value. It is also
-#             stored in each operator's she11_commander.toml. Use a long random
-#             value, never a login password.
+# Commander auth: every operator gets one password with a UTF-8 alias. Each
+#             [[auth.commander]] entry grants access; removing an entry and
+#             restarting the relay revokes that password immediately. The
+#             alias is written to connection logs, so make it recognizable
+#             ("tom", "张三"). Do not reuse a password across entries.
+#
+# commander_password (legacy): one shared password for old configs. It is
+#             treated as an entry named "legacy" only when no [[auth.commander]]
+#             entries exist. Prefer the per-operator list above.
 #
 # Lockout: after max_wrong_attempts bad passwords from one source IP, that IP
 #          is banned for wrong_ban_seconds.
 # -----------------------------------------------------------------------------
 [auth]
 magic_list         = ["CHANGE-ME-fleet-magic-at-least-16-chars"]
-commander_password = "CHANGE-ME-commander-password"
 max_wrong_attempts = 3
 wrong_ban_seconds  = 60
+
+# Legacy alternative (remove the [[auth.commander]] entries above to use it):
+# commander_password = "CHANGE-ME-commander-password"
+
+[[auth.commander]]
+name     = "tom"
+password = "CHANGE-ME-tom-password"
+
+[[auth.commander]]
+name     = "张三"
+password = "CHANGE-ME-zhang-password"
 
 # -----------------------------------------------------------------------------
 # LIMITS - these protect the relay process only. The per-client shell cap is a
