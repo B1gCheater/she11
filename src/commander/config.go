@@ -8,6 +8,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"she11/src/shared/configpath"
+	"she11/src/shared/filetransfer"
 	"she11/src/shared/proto"
 	"she11/src/shared/transport"
 )
@@ -36,6 +37,7 @@ type Config struct {
 	Servers  []ServerConf `toml:"server"`
 	Transfer struct {
 		Compress    string `toml:"compress"`     // none | zstd | gzip
+		ZstdLevel   string `toml:"zstd_level"`   // fastest | default | better | best
 		IdleTimeout int    `toml:"idle_timeout"` // seconds without bytes before abort
 		MaxSize     int64  `toml:"max_size"`     // bytes, 0 = unlimited
 		Rate        int64  `toml:"rate"`         // bytes per second, 0 = unlimited
@@ -73,6 +75,9 @@ func (c *Config) Defaults() {
 	if c.Transfer.Compress == "" {
 		c.Transfer.Compress = proto.CompressNone
 	}
+	if c.Transfer.ZstdLevel == "" {
+		c.Transfer.ZstdLevel = filetransfer.ZstdDefault
+	}
 	if c.Transfer.IdleTimeout == 0 {
 		c.Transfer.IdleTimeout = 300
 	}
@@ -93,6 +98,9 @@ func (c *Config) Validate() error {
 	case proto.CompressNone, proto.CompressZstd, proto.CompressGzip:
 	default:
 		return fmt.Errorf("transfer.compress must be none, zstd or gzip")
+	}
+	if _, err := filetransfer.ParseZstdLevel(c.Transfer.ZstdLevel); err != nil {
+		return fmt.Errorf("transfer.zstd_level: %w", err)
 	}
 	switch c.Transfer.Symlinks {
 	case "skip", "keep":

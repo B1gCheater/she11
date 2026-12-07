@@ -281,7 +281,7 @@ Observed: closing an active shell can return `closed=true` with a non-zero `exit
 
 ### 7.8 `file_get` — download a file or directory
 
-Arguments: `client_id` and `remote_path` required; `local_path` optional (a fresh temporary directory is used when omitted); `compress` = `none|zstd|gzip`; `overwrite` (default false); `max_size` in bytes (`0` = config, schema maximum `2147483647`).
+Arguments: `client_id` and `remote_path` required; `local_path` optional (a fresh temporary directory is used when omitted); `compress` = `none|zstd|gzip`; `overwrite` (default false); `max_size` in bytes (`0` = config, schema maximum `2147483647`). The zstd encoder level is a commander-host setting, not a tool argument: `[transfer] zstd_level` in `she11_commander.toml` accepts `fastest|default|better|best` (default `default` ≈ native zstd level 3); it is used only for `compress=zstd`.
 
 **Path ownership:** `local_path` is on the filesystem of the machine **running the commander/MCP server**, not on the AI caller's machine. `remote_path` is always on the target client. These two tools are therefore aimed at a **local AI sharing the commander host's filesystem**; a remote MCP caller must stage files on the commander host by other means first.
 
@@ -391,15 +391,16 @@ Interrupt a running command with `\x03` via `shell_write`.
 The same binary is a human/ops CLI. Config lookup: next to the executable first, then `./she11_commander.toml` in the working directory; `-c PATH` overrides both. `-j`/`--json` switches probe/list output to machine-readable JSON matching the MCP field names.
 
 ```text
-she11_commander --check-server [PASS:ADDR,...]        probe relay health
-she11_commander --list-client [PASS:ADDR,...]         list clients (merged view)
-she11_commander --start-shell TARGET [--shell-type TYPE] [--server PASS:ADDR,...] [--tcp|--udp]
+she11_commander --check-server [NAME|PASS:ADDR,...]   probe relay health
+she11_commander --list-client [NAME|PASS:ADDR,...]    list clients (merged view)
+she11_commander --start-shell TARGET [--shell-type TYPE] [--server NAME|PASS:ADDR,...] [--tcp|--udp]
 she11_commander --exec TARGET -- CMD                   one-shot command
 she11_commander download [--compress none|zstd|gzip] [--overwrite] [--max-size N] [--rate BYTES] ID REMOTE [LOCAL]
 she11_commander upload   [--compress none|zstd|gzip] [--overwrite] [--max-size N] [--rate BYTES] ID LOCAL REMOTE
 she11_commander --mcp {stdio|http} [--mcp-listen ADDR] [--mcp-token TOKEN]
 ```
 
+- `--server` (and the inline list after `--check-server` / `--list-client`) accepts either a `[[server]]` alias from `she11_commander.toml` or legacy `PASS:ADDR`. Prefer the alias: it reuses the configured password, so no secret is typed or recorded in shell history. It applies to probe/list, exec, shell, download and upload alike.
 - Targets accept the same resolution rules as MCP `client_id` (full id, unique prefix, observed address, hostname).
 - Text output for `--list-client` and `--check-server` is a pipe-separated table (dynamic widths, CJK-aware alignment); `--check-server` prints `N of N reachable` immediately after the table, then any `server error: name (addr): reason` lines below it.
 - Exit codes: `0` success; `1` generic failure; `2` usage/config error; `3` no relay reachable (probe/list) or target-resolution failure in `--start-shell`; `4` client offline, `6` auth denied / session limit, `7` shell unavailable, `8` open timeout (OPEN rejection codes); `9` single-instance mutex held by another commander; `100+n` remote command exit code (`--exec` / `--start-shell`); `130` cancelled transfer.

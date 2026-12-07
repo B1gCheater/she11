@@ -20,6 +20,7 @@ import (
 // [transfer] config section.
 type TransferOptions struct {
 	Compress    string
+	ZstdLevel   string
 	Overwrite   bool
 	MaxSize     int64
 	Rate        int64 // bytes per second, 0 = unlimited
@@ -54,6 +55,9 @@ type TransferResult struct {
 func (c *Commander) transferOptions(o TransferOptions) TransferOptions {
 	if o.Compress == "" {
 		o.Compress = c.cfg.Transfer.Compress
+	}
+	if o.ZstdLevel == "" {
+		o.ZstdLevel = c.cfg.Transfer.ZstdLevel
 	}
 	if o.Symlinks == "" {
 		o.Symlinks = c.cfg.Transfer.Symlinks
@@ -206,7 +210,7 @@ func (c *Commander) transferDownload(servers []ServerConf, target, remote, local
 		src = newRateReader(src, opts.Rate, ctx)
 	}
 	stats, err := filetransfer.ReceivePath(src, local, kind,
-		filetransfer.Options{Compress: opts.Compress, Overwrite: opts.Overwrite,
+		filetransfer.Options{Compress: opts.Compress, ZstdLevel: opts.ZstdLevel, Overwrite: opts.Overwrite,
 			Preserve: opts.Preserve, Symlinks: opts.Symlinks, MaxSize: opts.MaxSize},
 		res.Size, cb)
 	if ctx.Err() != nil {
@@ -320,7 +324,7 @@ func (c *Commander) transferUpload(servers []ServerConf, target, local, remote s
 		dst = newRateWriter(dst, opts.Rate, ctx)
 	}
 	stats, err := filetransfer.SendPath(dst, local,
-		filetransfer.Options{Compress: opts.Compress, Overwrite: opts.Overwrite,
+		filetransfer.Options{Compress: opts.Compress, ZstdLevel: opts.ZstdLevel, Overwrite: opts.Overwrite,
 			Preserve: opts.Preserve, Symlinks: opts.Symlinks, MaxSize: opts.MaxSize},
 		total, files, cb)
 	_ = stm.Close()

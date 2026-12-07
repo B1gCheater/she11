@@ -84,6 +84,11 @@ password = "CHANGE-ME-commander-password"
 # -----------------------------------------------------------------------------
 [transfer]
 compress     = "none"    # none | zstd | gzip
+# zstd_level only matters when compress = "zstd":
+#   fastest | default | better | best
+# "default" is the historical SpeedDefault preset (roughly native zstd level 3);
+# "better" is about level 7-8 with 2-3x CPU; "best" maximizes ratio regardless of CPU.
+zstd_level   = "default"
 idle_timeout = 300       # seconds without bytes before aborting
 max_size     = 0         # receiver cap in bytes; 0 = unlimited
 rate         = 0         # bytes per second, 0 = unlimited

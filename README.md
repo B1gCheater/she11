@@ -45,7 +45,7 @@ Full tool reference, error vocabulary, and verified integration notes: [`doc/she
 ./commander download --rate 1048576 <client-id> /var/backups/disk.img ./disk.img
 ```
 
-A directory is always a tar stream (archiving gives the stream file boundaries); compression is optional. Transfers are integrity-checked end to end with SHA-256 and committed with a temporary file + rename. `--overwrite` merges files and never deletes destination-only files. Limits and defaults live in `[transfer]` in `she11_commander.toml` (`max_size`, `rate`, `idle_timeout`, ...).
+A directory is always a tar stream (archiving gives the stream file boundaries); compression is optional. Transfers are integrity-checked end to end with SHA-256 and committed with a temporary file + rename. `--overwrite` merges files and never deletes destination-only files. Limits and defaults live in `[transfer]` in `she11_commander.toml` (`max_size`, `rate`, `idle_timeout`, ...). For zstd, `[transfer] zstd_level = "fastest|default|better|best"` selects the encoder preset (default = "default", roughly native zstd level 3; "better" ≈ level 7-8 at 2-3x CPU). It applies only when `compress = "zstd"` and is read from the config, not a CLI flag.
 
 The MCP `file_get` / `file_put` tools use the same transfer engine, but `local_path` is on the filesystem of the machine **running the commander/MCP server** — not on the AI caller's host. They are designed for a **local AI sharing that filesystem**; a remote MCP caller must stage files on the commander host first. `remote_path` is always on the target client.
 

@@ -20,6 +20,7 @@ import (
 // overwrite, symlinks skipped, no receiver-side size limit.
 type Options struct {
 	Compress  string // none | zstd | gzip
+	ZstdLevel string // fastest | default | better | best (only when Compress=zstd)
 	Overwrite bool
 	Preserve  bool
 	Symlinks  string // skip | keep
@@ -103,7 +104,7 @@ func SendPath(w io.Writer, src string, opts Options, total int64, files int, pro
 		return Stats{}, fmt.Errorf("%w: %d > %d", ErrTooLarge, total, opts.MaxSize)
 	}
 	tw := NewTrailerWriter(w)
-	cw, err := compressor(tw, opts.Compress)
+	cw, err := compressor(tw, opts.Compress, opts.ZstdLevel)
 	if err != nil {
 		return Stats{}, err
 	}
