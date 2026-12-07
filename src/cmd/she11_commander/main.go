@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"she11/src/commander"
 	"she11/src/shared/lock"
@@ -42,6 +44,9 @@ commands:
   --tcp | --udp                      force transport
   --exec TARGET CMD                  one-shot command
   --mcp {stdio|http}                 MCP server mode
+  --webui                            local WebUI (127.0.0.1 only, human operation)
+  --webui-port N                     override webui.port for this run
+  --no-browser                       do not open the browser on startup
 
 subcommands:
   download [options] ID REMOTE [LOCAL]   pull a file or directory
@@ -84,6 +89,9 @@ func main() {
 		mcpMode     string
 		mcpListen   string
 		mcpToken    string
+		webuiMode   bool
+		webuiPort   int
+		noBrowser   bool
 	)
 	fs.StringVar(&configPath, "c", "", "")
 	fs.StringVar(&configPath, "config", "", "")
@@ -103,6 +111,9 @@ func main() {
 	fs.StringVar(&mcpMode, "mcp", "", "")
 	fs.StringVar(&mcpListen, "mcp-listen", "", "")
 	fs.StringVar(&mcpToken, "mcp-token", "", "")
+	fs.BoolVar(&webuiMode, "webui", false, "")
+	fs.IntVar(&webuiPort, "webui-port", 0, "")
+	fs.BoolVar(&noBrowser, "no-browser", false, "")
 
 	// --tcp/--udp handled via fs.Visit
 	var forceTCP, forceUDP bool
@@ -126,6 +137,56 @@ func main() {
 	if forceUDP {
 		forceProto = "udp"
 	}
+
+	// Which flags were actually present is needed for mode detection and for
+	// the --webui early branch (which must not read she11_commander.toml).
+	present := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { present[f.Name] = true })
+
+	if present["webui"] {
+		for _, k := range []string{"check-server", "list-client", "start-shell", "exec", "mcp"} {
+			if present[k] {
+				fmt.Fprintf(os.Stderr, "--webui is mutually exclusive with --%s\n", k)
+				os.Exit(2)
+			}
+		}
+		if webuiPort < 0 || webuiPort > 65535 {
+			fmt.Fprintln(os.Stderr, "--webui-port must be 0..65535")
+			os.Exit(2)
+		}
+		var webuiCfg commander.Config
+		webuiCfg.Defaults()
+		base, err := commander.New(webuiCfg)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		store, err := commander.NewWebUIStore(filepath.Dir(exe))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		ui := commander.NewWebUI(base, store, webuiPort, noBrowser)
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+		go func() {
+			<-sigCh
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = ui.Shutdown(ctx)
+		}()
+		if err := ui.Run(); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
 	// positional leftovers: first token after --check-server/--list-client is
 	// the inline PASS:ADDR list (optional)
 	rest := fs.Args()
@@ -206,10 +267,6 @@ func main() {
 		os.Exit(9)
 	}
 	defer release()
-
-	// detect which flags were actually present (value-less flags too)
-	present := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { present[f.Name] = true })
 
 	if present["mcp"] && mcpMode == "" {
 		mcpMode = "stdio"

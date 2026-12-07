@@ -24,6 +24,7 @@ The commander connects to configured relays and drives registered devices throug
 - **One-shot exec**: stateless command execution in a fresh process, with real stdout/stderr separation (`exec_pipe`), optional `cwd`/`env`, forced PTY, output budgets, and explicit retry semantics.
 - **Persistent interactive sessions**: PTY shells with incremental reads, raw byte input, Ctrl-C, and shell-integration completion markers.
 - **Human CLI**: relay health probe, merged fleet roster, one-shot exec, and interactive shells with aligned pipe-separated tables.
+- **Local WebUI**: `commander --webui` serves an embedded, single-file frontend on `127.0.0.1` only — relay management, alias memory, xterm.js PTY sessions, and remote file browse/transfer. It uses its own `she11_webui.json` next to the executable and never touches the commander TOML; frontend assets (including xterm.js) are compiled into the binary.
 - **Cross-platform**: Windows and POSIX clients; `pwsh` / `powershell` / `cmd` / `fish` / `zsh` / `bash` / `sh` / `default`.
 - **Honest failure model**: tool errors, execution state, and process exit codes are reported independently. Only `not_started` is safe to retry.
 

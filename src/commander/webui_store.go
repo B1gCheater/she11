@@ -1,0 +1,436 @@
+package commander
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// WebUIStore persists the WebUI-only configuration next to the executable.
+// It deliberately never reads or writes she11_commander.toml.
+type WebUIStore struct {
+	mu   sync.RWMutex
+	path string
+	data WebUIData
+}
+
+// WebUIData is the on-disk schema (version 1).
+type WebUIData struct {
+	Version  int                        `json:"version"`
+	WebUI    WebUIConfig                `json:"webui"`
+	General  WebUIGeneral               `json:"general"`
+	Transfer WebUITransfer              `json:"transfer"`
+	Servers  []WebUIServer              `json:"servers"`
+	Clients  map[string]WebUIClientMeta `json:"clients"`
+}
+
+type WebUIConfig struct {
+	Port                  int    `json:"port"`
+	Theme                 string `json:"theme"`
+	ShowOfflineRemembered bool   `json:"show_offline_remembered"`
+}
+
+type WebUIGeneral struct {
+	ShellType  string `json:"shell_type"`
+	Transport  string `json:"transport"`
+	IPProtocol string `json:"ip_protocol"`
+	Timeout    int    `json:"timeout"`
+}
+
+type WebUITransfer struct {
+	Compress    string `json:"compress"`
+	ZstdLevel   string `json:"zstd_level"`
+	Rate        int64  `json:"rate"`
+	MaxSize     int64  `json:"max_size"`
+	IdleTimeout int    `json:"idle_timeout"`
+	Overwrite   bool   `json:"overwrite"`
+}
+
+type WebUIServer struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Addr     string `json:"addr"`
+	Password string `json:"password"`
+	Enabled  bool   `json:"enabled"`
+}
+
+type WebUIClientMeta struct {
+	Alias        string   `json:"alias"`
+	Note         string   `json:"note"`
+	Tags         []string `json:"tags"`
+	LastHostname string   `json:"last_hostname"`
+	LastOS       string   `json:"last_os"`
+	LastArch     string   `json:"last_arch"`
+	LastSeen     string   `json:"last_seen"`
+}
+
+// WebUIServerDTO never carries a plaintext password.
+type WebUIServerDTO struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Addr        string `json:"addr"`
+	HasPassword bool   `json:"has_password"`
+	Enabled     bool   `json:"enabled"`
+}
+
+func defaultWebUIData() WebUIData {
+	d := WebUIData{
+		Version: 1,
+		WebUI: WebUIConfig{
+			Port: 18080, Theme: "dark", ShowOfflineRemembered: true,
+		},
+		General: WebUIGeneral{
+			ShellType: "default", Transport: "auto", IPProtocol: "auto", Timeout: 10,
+		},
+		Transfer: WebUITransfer{
+			Compress: "zstd", ZstdLevel: "default", IdleTimeout: 300,
+		},
+		Servers: []WebUIServer{},
+		Clients: map[string]WebUIClientMeta{},
+	}
+	return d
+}
+
+// NewWebUIStore loads <dir>/she11_webui.json, creating a default template if
+// it does not exist. dir is normally os.Executable()'s directory.
+func NewWebUIStore(dir string) (*WebUIStore, error) {
+	if dir == "" {
+		return nil, fmt.Errorf("webui store: empty directory")
+	}
+	s := &WebUIStore{path: filepath.Join(dir, "she11_webui.json")}
+	if _, err := os.Stat(s.path); os.IsNotExist(err) {
+		s.data = defaultWebUIData()
+		if err := s.saveLocked(); err != nil {
+			return nil, fmt.Errorf("create %s: %w", s.path, err)
+		}
+		return s, nil
+	} else if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(s.path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", s.path, err)
+	}
+	d := defaultWebUIData()
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", s.path, err)
+	}
+	d = normalizeWebUIData(d)
+	s.data = d
+	return s, nil
+}
+
+func normalizeWebUIData(d WebUIData) WebUIData {
+	def := defaultWebUIData()
+	if d.Version == 0 {
+		d.Version = 1
+	}
+	if d.WebUI.Port <= 0 || d.WebUI.Port > 65535 {
+		d.WebUI.Port = def.WebUI.Port
+	}
+	if d.WebUI.Theme == "" {
+		d.WebUI.Theme = def.WebUI.Theme
+	}
+	if d.General.ShellType == "" {
+		d.General.ShellType = def.General.ShellType
+	}
+	if d.General.Transport == "" {
+		d.General.Transport = def.General.Transport
+	}
+	if d.General.IPProtocol == "" {
+		d.General.IPProtocol = def.General.IPProtocol
+	}
+	if d.General.Timeout <= 0 {
+		d.General.Timeout = def.General.Timeout
+	}
+	if d.Transfer.Compress == "" {
+		d.Transfer.Compress = def.Transfer.Compress
+	}
+	if d.Transfer.ZstdLevel == "" {
+		d.Transfer.ZstdLevel = def.Transfer.ZstdLevel
+	}
+	if d.Transfer.IdleTimeout <= 0 {
+		d.Transfer.IdleTimeout = def.Transfer.IdleTimeout
+	}
+	if d.Servers == nil {
+		d.Servers = []WebUIServer{}
+	}
+	if d.Clients == nil {
+		d.Clients = map[string]WebUIClientMeta{}
+	}
+	for i := range d.Servers {
+		if d.Servers[i].ID == "" {
+			d.Servers[i].ID = fmt.Sprintf("srv-%d", i+1)
+		}
+	}
+	return d
+}
+
+// saveLocked writes a sibling temp file, syncs it, then renames over the
+// destination. Caller must hold s.mu for writing.
+func (s *WebUIStore) saveLocked() error {
+	raw, err := json.MarshalIndent(s.data, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	tmp := s.path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, s.path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// Path returns the store file path.
+func (s *WebUIStore) Path() string { return s.path }
+
+// Snapshot returns a deep copy safe for concurrent readers.
+func (s *WebUIStore) Snapshot() WebUIData {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	raw, _ := json.Marshal(s.data)
+	var out WebUIData
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
+// ServerDTOs returns the server list with passwords masked.
+func (s *WebUIStore) ServerDTOs() []WebUIServerDTO {
+	d := s.Snapshot()
+	out := make([]WebUIServerDTO, 0, len(d.Servers))
+	for _, srv := range d.Servers {
+		out = append(out, WebUIServerDTO{
+			ID: srv.ID, Name: srv.Name, Addr: srv.Addr,
+			HasPassword: srv.Password != "", Enabled: srv.Enabled,
+		})
+	}
+	return out
+}
+
+// EnabledServers returns the configured relays as Commander server entries.
+func (s *WebUIStore) EnabledServers() []ServerConf {
+	d := s.Snapshot()
+	out := make([]ServerConf, 0, len(d.Servers))
+	for _, srv := range d.Servers {
+		if !srv.Enabled {
+			continue
+		}
+		out = append(out, ServerConf{Name: srv.Name, Addr: srv.Addr, Password: srv.Password})
+	}
+	return out
+}
+
+// Config builds a Commander Config from the current WebUI data.
+func (s *WebUIStore) Config() Config {
+	d := s.Snapshot()
+	var c Config
+	c.Defaults()
+	c.General.ShellType = d.General.ShellType
+	c.General.Transport = d.General.Transport
+	c.General.IPProtocol = d.General.IPProtocol
+	c.General.Timeout = d.General.Timeout
+	c.Servers = s.EnabledServers()
+	c.Transfer.Compress = d.Transfer.Compress
+	c.Transfer.ZstdLevel = d.Transfer.ZstdLevel
+	c.Transfer.Rate = d.Transfer.Rate
+	c.Transfer.MaxSize = d.Transfer.MaxSize
+	c.Transfer.IdleTimeout = d.Transfer.IdleTimeout
+	return c
+}
+
+func (s *WebUIStore) mutate(fn func(*WebUIData) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := fn(&s.data); err != nil {
+		return err
+	}
+	s.data = normalizeWebUIData(s.data)
+	return s.saveLocked()
+}
+
+func nextServerID(d *WebUIData) string {
+	for i := 1; ; i++ {
+		id := fmt.Sprintf("srv-%d", i)
+		used := false
+		for _, s := range d.Servers {
+			if s.ID == id {
+				used = true
+				break
+			}
+		}
+		if !used {
+			return id
+		}
+	}
+}
+
+// AddServer appends a relay. An empty password on add is allowed but useless.
+func (s *WebUIStore) AddServer(srv WebUIServer) (string, error) {
+	id := ""
+	err := s.mutate(func(d *WebUIData) error {
+		if srv.Name == "" || srv.Addr == "" {
+			return fmt.Errorf("name and addr are required")
+		}
+		srv.ID = nextServerID(d)
+		id = srv.ID
+		d.Servers = append(d.Servers, srv)
+		return nil
+	})
+	return id, err
+}
+
+func (s *WebUIStore) UpdateServer(id string, patch WebUIServer) error {
+	return s.mutate(func(d *WebUIData) error {
+		for i := range d.Servers {
+			if d.Servers[i].ID != id {
+				continue
+			}
+			if patch.Name != "" {
+				d.Servers[i].Name = patch.Name
+			}
+			if patch.Addr != "" {
+				d.Servers[i].Addr = patch.Addr
+			}
+			// Only overwrite the password when the user actively supplied one.
+			if patch.Password != "" {
+				d.Servers[i].Password = patch.Password
+			}
+			d.Servers[i].Enabled = patch.Enabled
+			return nil
+		}
+		return fmt.Errorf("server %q not found", id)
+	})
+}
+
+func (s *WebUIStore) DeleteServer(id string) error {
+	return s.mutate(func(d *WebUIData) error {
+		out := d.Servers[:0]
+		found := false
+		for _, srv := range d.Servers {
+			if srv.ID == id {
+				found = true
+				continue
+			}
+			out = append(out, srv)
+		}
+		if !found {
+			return fmt.Errorf("server %q not found", id)
+		}
+		d.Servers = out
+		return nil
+	})
+}
+
+// SetClientMeta merges online metadata into the remembered map.
+func (s *WebUIStore) SetClientMeta(id string, meta WebUIClientMeta) error {
+	return s.mutate(func(d *WebUIData) error {
+		old := d.Clients[id]
+		if meta.Alias != "" {
+			old.Alias = meta.Alias
+		}
+		if meta.Note != "" {
+			old.Note = meta.Note
+		}
+		if meta.Tags != nil {
+			old.Tags = meta.Tags
+		}
+		if meta.LastHostname != "" {
+			old.LastHostname = meta.LastHostname
+		}
+		if meta.LastOS != "" {
+			old.LastOS = meta.LastOS
+		}
+		if meta.LastArch != "" {
+			old.LastArch = meta.LastArch
+		}
+		if meta.LastSeen != "" {
+			old.LastSeen = meta.LastSeen
+		}
+		d.Clients[id] = old
+		return nil
+	})
+}
+
+// TouchClients updates last_seen for the given online client ids in one write.
+func (s *WebUIStore) TouchClients(ids map[string]WebUIClientMeta) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return s.mutate(func(d *WebUIData) error {
+		for id, m := range ids {
+			old := d.Clients[id]
+			if m.LastHostname != "" {
+				old.LastHostname = m.LastHostname
+			}
+			if m.LastOS != "" {
+				old.LastOS = m.LastOS
+			}
+			if m.LastArch != "" {
+				old.LastArch = m.LastArch
+			}
+			old.LastSeen = time.Now().Format(time.RFC3339)
+			d.Clients[id] = old
+		}
+		return nil
+	})
+}
+
+func (s *WebUIStore) UpdateSettings(cfg WebUIConfig, general WebUIGeneral, transfer WebUITransfer) error {
+	return s.mutate(func(d *WebUIData) error {
+		if cfg.Port != 0 {
+			if cfg.Port < 1 || cfg.Port > 65535 {
+				return fmt.Errorf("webui.port must be 1..65535")
+			}
+			d.WebUI.Port = cfg.Port
+		}
+		if cfg.Theme != "" {
+			d.WebUI.Theme = cfg.Theme
+		}
+		d.WebUI.ShowOfflineRemembered = cfg.ShowOfflineRemembered
+		if general.ShellType != "" {
+			d.General.ShellType = general.ShellType
+		}
+		if general.Transport != "" {
+			d.General.Transport = general.Transport
+		}
+		if general.IPProtocol != "" {
+			d.General.IPProtocol = general.IPProtocol
+		}
+		if general.Timeout != 0 {
+			d.General.Timeout = general.Timeout
+		}
+		if transfer.Compress != "" {
+			d.Transfer.Compress = transfer.Compress
+		}
+		if transfer.ZstdLevel != "" {
+			d.Transfer.ZstdLevel = transfer.ZstdLevel
+		}
+		d.Transfer.Rate = transfer.Rate
+		d.Transfer.MaxSize = transfer.MaxSize
+		d.Transfer.IdleTimeout = transfer.IdleTimeout
+		d.Transfer.Overwrite = transfer.Overwrite
+		return nil
+	})
+}
