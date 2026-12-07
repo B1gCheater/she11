@@ -370,17 +370,27 @@ func (c *Commander) ToolServers(arg string) ([]ServerConf, error) {
 	return c.cfg.Servers, nil
 }
 
-// ResolveServers returns the effective CLI server list: inline PASS:ADDR,
-// then [general] server, then config. CLI --server wins over the default.
+// ResolveServers returns the effective CLI server list: inline PASS:ADDR or
+// configured [[server]] names, then [general] server, then all config servers.
+// CLI --server wins over the default.
 func (c *Commander) ResolveServers(inline []string) []ServerConf {
 	if len(inline) > 0 {
 		var out []ServerConf
 		for i, x := range inline {
-			pass, addr, ok := strings.Cut(x, ":")
-			if !ok {
+			x = strings.TrimSpace(x)
+			if pass, addr, ok := strings.Cut(x, ":"); ok {
+				out = append(out, ServerConf{Name: fmt.Sprintf("s%d", i+1), Addr: addr, Password: pass})
 				continue
 			}
-			out = append(out, ServerConf{Name: fmt.Sprintf("s%d", i+1), Addr: addr, Password: pass})
+			// A token without a colon is an alias from she11_commander.toml.
+			// Reuse the whole entry so the operator never has to retype the
+			// password (and never leaks it into shell history).
+			for _, s := range c.cfg.Servers {
+				if s.Name == x {
+					out = append(out, s)
+					break
+				}
+			}
 		}
 		return out
 	}

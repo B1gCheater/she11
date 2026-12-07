@@ -34,11 +34,11 @@ global options:
   -h, --help
 
 commands:
-  --check-server [PASS:ADDR,...]     probe server health
-  --list-client [PASS:ADDR,...]      list clients
+  --check-server [NAME|PASS:ADDR,...] probe server health
+  --list-client [NAME|PASS:ADDR,...]  list clients
   --start-shell ID                   interactive shell
   --shell-type TYPE                  pwsh|powershell|cmd|fish|zsh|bash|sh|default
-  --server PASS:ADDR,...             servers to use 
+  --server NAME|PASS:ADDR,...        servers to use (NAME = [[server]] alias)
   --tcp | --udp                      force transport
   --exec TARGET CMD                  one-shot command
   --mcp {stdio|http}                 MCP server mode
@@ -276,7 +276,7 @@ options:
   --timeout SEC               connect/handshake timeout
   --ip-protocol MODE          auto|ipv4|ipv6|prefer-ipv4|prefer-ipv6
   --tcp | --udp               force transport
-  --server PASS:ADDR,...      servers to use (config fallback)
+  --server NAME|PASS:ADDR,... servers to use (NAME = [[server]] alias)
   -h, --help
 `
 	}
@@ -298,7 +298,7 @@ options:
   --timeout SEC               connect/handshake timeout
   --ip-protocol MODE          auto|ipv4|ipv6|prefer-ipv4|prefer-ipv6
   --tcp | --udp               force transport
-  --server PASS:ADDR,...      servers to use (config fallback)
+  --server NAME|PASS:ADDR,... servers to use (NAME = [[server]] alias)
   -h, --help
 `
 }
