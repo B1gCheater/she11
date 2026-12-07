@@ -1,0 +1,1735 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>she11 Commander · WebUI v2 (分类导航 + 专注工作页)</title>
+  <style>
+    :root {
+      --bg-app: #090c11;
+      --bg-sidebar: #0e1219;
+      --bg-panel: #111620;
+      --bg-elevated: #171d29;
+      --bg-hover: #1e2636;
+      --bg-input: #0a0d13;
+      --bg-term: #06080c;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text-1: #e6edf3;
+      --text-2: #8e98a4;
+      --text-3: #5b6470;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.12);
+      --accent-border: rgba(56, 189, 248, 0.36);
+      --green: #10b981;
+      --green-soft: rgba(16, 185, 129, 0.14);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --red: #f43f5e;
+      --red-soft: rgba(244, 63, 94, 0.14);
+      --shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+    }
+
+    html[data-theme="light"] {
+      --bg-app: #f3f5f8;
+      --bg-sidebar: #ffffff;
+      --bg-panel: #ffffff;
+      --bg-elevated: #f8fafc;
+      --bg-hover: #eef2f7;
+      --bg-input: #ffffff;
+      --bg-term: #0e131b;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.18);
+      --text-1: #0f172a;
+      --text-2: #475569;
+      --text-3: #94a3b8;
+      --accent: #0284c7;
+      --accent-soft: rgba(2, 132, 199, 0.1);
+      --accent-border: rgba(2, 132, 199, 0.35);
+      --green: #059669;
+      --green-soft: rgba(5, 150, 105, 0.1);
+      --amber: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.1);
+      --red: #e11d48;
+      --red-soft: rgba(225, 29, 72, 0.1);
+      --shadow: 0 10px 28px rgba(15, 23, 42, 0.1);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; }
+    body {
+      font-family: var(--sans);
+      background: var(--bg-app);
+      color: var(--text-1);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select, textarea { font: inherit; color: inherit; outline: none; }
+    button { cursor: pointer; background: none; border: none; }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
+
+    /* Shell */
+    .shell { display: flex; height: 100vh; width: 100vw; }
+
+    /* Left Collapsible Navigation */
+    .nav-rail {
+      width: 242px;
+      min-width: 242px;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      transition: width .2s ease, min-width .2s ease;
+      z-index: 20;
+    }
+    .nav-rail.collapsed {
+      width: 62px;
+      min-width: 62px;
+    }
+    .nav-head {
+      height: 52px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 700;
+      font-size: 14px;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .brand-icon {
+      width: 28px;
+      height: 28px;
+      min-width: 28px;
+      border-radius: 7px;
+      background: linear-gradient(135deg, var(--accent), var(--green));
+      color: #06131f;
+      display: grid;
+      place-items: center;
+      font-family: var(--mono);
+      font-weight: 800;
+      font-size: 12px;
+    }
+    .nav-rail.collapsed .brand-text,
+    .nav-rail.collapsed .nav-label,
+    .nav-rail.collapsed .nav-badge,
+    .nav-rail.collapsed .nav-section-title,
+    .nav-rail.collapsed .nav-foot-text {
+      display: none;
+    }
+    .nav-rail.collapsed .nav-head { justify-content: center; padding: 0 8px; }
+    .nav-rail.collapsed .brand { display: none; }
+
+    .icon-btn {
+      width: 30px;
+      height: 30px;
+      min-width: 30px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      display: grid;
+      place-items: center;
+      color: var(--text-2);
+      transition: all .15s;
+    }
+    .icon-btn:hover { border-color: var(--border-strong); color: var(--text-1); background: var(--bg-hover); }
+
+    .nav-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .nav-section-title {
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-3);
+      padding: 0 10px 6px;
+    }
+    .nav-group { display: flex; flex-direction: column; gap: 3px; }
+    .nav-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      color: var(--text-2);
+      font-weight: 500;
+      transition: all .15s;
+      white-space: nowrap;
+    }
+    .nav-rail.collapsed .nav-item { justify-content: center; padding: 9px; }
+    .nav-item:hover { background: var(--bg-hover); color: var(--text-1); }
+    .nav-item.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      box-shadow: inset 0 0 0 1px var(--accent-border);
+    }
+    .nav-item-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .nav-label { overflow: hidden; text-overflow: ellipsis; }
+    .nav-badge {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 99px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      color: var(--text-2);
+    }
+    .nav-item.active .nav-badge {
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+
+    .nav-foot {
+      padding: 10px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .local-badge {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-2);
+    }
+    .nav-rail.collapsed .local-badge { justify-content: center; padding: 6px; }
+
+    /* Main Content Area */
+    .main-col {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    /* Top Workspace Tab Bar */
+    .topbar {
+      height: 52px;
+      min-height: 52px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      gap: 12px;
+    }
+    .open-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      min-width: 0;
+      flex: 1;
+    }
+    .win-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 11px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text-2);
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: all .15s;
+    }
+    .win-tab:hover { color: var(--text-1); border-color: var(--border-strong); }
+    .win-tab.active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--text-1);
+    }
+    .win-tab .x {
+      font-size: 14px;
+      line-height: 1;
+      opacity: 0.6;
+      padding: 0 2px;
+    }
+    .win-tab .x:hover { opacity: 1; color: var(--red); }
+
+    .topbar-actions { display: flex; align-items: center; gap: 8px; }
+
+    /* Buttons & Inputs */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text-1);
+      font-size: 12px;
+      font-weight: 500;
+      transition: all .15s;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+    .btn.primary { background: var(--accent); color: #06131f; border-color: transparent; font-weight: 600; }
+    .btn.primary:hover { filter: brightness(1.08); }
+    .btn.danger { background: var(--red-soft); color: var(--red); border-color: rgba(244,63,94,0.3); }
+    .btn.sm { padding: 4px 9px; font-size: 11.5px; }
+
+    .input, .select {
+      padding: 7px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      font-size: 12.5px;
+    }
+    .input:focus, .select:focus { border-color: var(--accent-border); }
+    .mono { font-family: var(--mono); }
+
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; flex-shrink: 0; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 99px;
+      font-size: 11px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text-2);
+    }
+    .pill.green { background: var(--green-soft); color: var(--green); border-color: rgba(16,185,129,0.28); }
+    .pill.amber { background: var(--amber-soft); color: var(--amber); border-color: rgba(245,158,11,0.28); }
+    .pill.red { background: var(--red-soft); color: var(--red); border-color: rgba(244,63,94,0.28); }
+    .pill.accent { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+
+    /* Views */
+    .view {
+      display: none;
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 20px 24px;
+    }
+    .view.active { display: flex; flex-direction: column; gap: 16px; }
+    .view.flush { padding: 0; overflow: hidden; }
+
+    .page-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .page-title { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+    .page-sub { font-size: 12.5px; color: var(--text-2); margin-top: 2px; }
+
+    /* Cards & Tables */
+    .card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 16px;
+    }
+    .empty-state {
+      border: 1px dashed var(--border-strong);
+      border-radius: 12px;
+      padding: 46px 24px;
+      text-align: center;
+      background: var(--bg-panel);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .table-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      overflow: hidden;
+    }
+    table.tbl { width: 100%; border-collapse: collapse; }
+    table.tbl th {
+      text-align: left;
+      padding: 10px 14px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-2);
+      background: var(--bg-elevated);
+      border-bottom: 1px solid var(--border);
+    }
+    table.tbl td {
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    table.tbl tr:last-child td { border-bottom: none; }
+    table.tbl tr:hover td { background: var(--bg-hover); }
+
+    .alias-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+      font-size: 13px;
+      padding: 2px 6px;
+      margin-left: -6px;
+      border-radius: 5px;
+    }
+    .alias-btn:hover { background: var(--accent-soft); color: var(--accent); }
+
+    /* Focused Client Workspace (Dedicated Page) */
+    .focus-header {
+      padding: 10px 16px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .focus-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .focus-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .segmented {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      gap: 2px;
+    }
+    .segmented button {
+      padding: 4px 11px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-2);
+    }
+    .segmented button.active {
+      background: var(--bg-elevated);
+      color: var(--text-1);
+      box-shadow: inset 0 0 0 1px var(--border-strong);
+    }
+
+    .focus-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      position: relative;
+    }
+    .focus-main {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+    }
+    .focus-pane {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: none;
+      flex-direction: column;
+    }
+    .focus-pane.active { display: flex; }
+
+    /* Split Mode inside Client Focus Page */
+    .focus-main.split-mode .focus-pane[data-fpane="terminal"] {
+      display: flex;
+      flex: 1.35;
+      border-right: 1px solid var(--border);
+    }
+    .focus-main.split-mode .focus-pane[data-fpane="files"] {
+      display: flex;
+      flex: 1;
+    }
+
+    /* Terminal */
+    .term-bar {
+      padding: 6px 12px;
+      background: var(--bg-elevated);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .term-tabs { display: flex; align-items: center; gap: 6px; overflow-x: auto; }
+    .term-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text-2);
+    }
+    .term-tab.active { border-color: var(--accent-border); background: var(--accent-soft); color: var(--text-1); }
+
+    .term-surface {
+      flex: 1;
+      min-height: 0;
+      background: var(--bg-term);
+      color: #d8e1eb;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.55;
+      padding: 14px 16px;
+      overflow-y: auto;
+      cursor: text;
+      position: relative;
+    }
+    .term-line { white-space: pre-wrap; word-break: break-word; }
+    .term-line.dim { color: #64748b; }
+    .term-line.ok { color: #34d399; }
+    .term-line.warn { color: #fbbf24; }
+    .term-line.cmd { color: #f8fafc; }
+
+    /* Simulated Full-screen TUI overlay (vim / tmux) inside terminal */
+    .tui-overlay {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: #0b1017;
+      color: #e2e8f0;
+      font-family: var(--mono);
+      font-size: 13px;
+      flex-direction: column;
+      z-index: 5;
+    }
+    .tui-overlay.active { display: flex; }
+    .tui-body { flex: 1; padding: 12px 16px; overflow: auto; white-space: pre; line-height: 1.5; }
+    .tui-status {
+      padding: 4px 12px;
+      background: #1e293b;
+      color: #38bdf8;
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+    }
+
+    .term-prompt { display: flex; align-items: center; gap: 7px; margin-top: 4px; }
+    .term-prompt-label { color: #38bdf8; white-space: nowrap; }
+    .term-input { flex: 1; background: transparent; border: none; color: #f8fafc; font-family: var(--mono); }
+    .term-footer {
+      height: 26px;
+      padding: 0 12px;
+      background: var(--bg-panel);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-2);
+    }
+
+    /* Files pane */
+    .files-toolbar {
+      padding: 9px 14px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .crumbs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 12px;
+      flex: 1;
+      overflow-x: auto;
+    }
+    .crumb { cursor: pointer; color: var(--text-2); }
+    .crumb:hover { color: var(--accent); }
+    .crumb.cur { color: var(--text-1); font-weight: 600; }
+
+    /* Focus Inspector Drawer */
+    .focus-drawer {
+      width: 280px;
+      min-width: 280px;
+      background: var(--bg-panel);
+      border-left: 1px solid var(--border);
+      padding: 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .focus-drawer.hidden { display: none; }
+    .kv { display: grid; grid-template-columns: 82px 1fr; gap: 6px 8px; font-size: 12px; }
+    .kv .k { color: var(--text-3); }
+    .kv .v { font-family: var(--mono); word-break: break-all; }
+
+    /* Settings Grid */
+    .settings-layout {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 11.5px; font-weight: 600; color: var(--text-2); }
+    .json-preview {
+      background: var(--bg-term);
+      color: #cbd5e1;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      padding: 12px;
+      border-radius: 8px;
+      overflow: auto;
+      max-height: 520px;
+      white-space: pre;
+      line-height: 1.5;
+    }
+
+    /* Modal */
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.62);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 80;
+    }
+    .modal-bg.open { display: flex; }
+    .modal {
+      width: min(440px, 92vw);
+      background: var(--bg-panel);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 18px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Toast */
+    .toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 99; }
+    .toast {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow);
+      padding: 9px 13px;
+      border-radius: 8px;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    @media (max-width: 960px) {
+      .settings-layout { grid-template-columns: 1fr; }
+      .focus-drawer { display: none; }
+      .focus-main.split-mode { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+<div class="shell">
+  <!-- LEFT COLLAPSIBLE SIDEBAR -->
+  <aside class="nav-rail" id="navRail">
+    <div class="nav-head">
+      <div class="brand">
+        <div class="brand-icon">&gt;_</div>
+        <div class="brand-text">
+          <div>she11</div>
+          <div style="font-size:10.5px;color:var(--text-3);font-weight:500;">commander --webui</div>
+        </div>
+      </div>
+      <button class="icon-btn" id="collapseNavBtn" title="折叠 / 展开左侧菜单">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+    </div>
+
+    <div class="nav-body">
+      <div>
+        <div class="nav-section-title">控制台分类</div>
+        <div class="nav-group">
+          <button class="nav-item" data-nav="servers">
+            <span class="nav-item-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01"/></svg>
+              <span class="nav-label">服务器列表</span>
+            </span>
+            <span class="nav-badge" id="navServerCount">0</span>
+          </button>
+
+          <button class="nav-item active" data-nav="clients">
+            <span class="nav-item-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+              <span class="nav-label">客户端列表</span>
+            </span>
+            <span class="nav-badge" id="navClientCount">0</span>
+          </button>
+
+          <button class="nav-item" data-nav="settings">
+            <span class="nav-item-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.42 1.07H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+              <span class="nav-label">自定义配置</span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <div id="sidebarQuickFocusWrap">
+        <div class="nav-section-title">已打开的专注页</div>
+        <div class="nav-group" id="sidebarOpenClients"></div>
+      </div>
+    </div>
+
+    <div class="nav-foot">
+      <div class="local-badge" title="仅监听本地回环，无外部暴露、无需登录">
+        <span class="dot" style="color:var(--green)"></span>
+        <span class="nav-foot-text">127.0.0.1:18080 · JSON</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- RIGHT MAIN AREA -->
+  <div class="main-col">
+    <!-- Top Bar with Open Workspace Tabs -->
+    <header class="topbar">
+      <div class="open-tabs" id="openTabsBar"></div>
+      <div class="topbar-actions">
+        <span class="pill green" id="topRelayPill">
+          <span class="dot"></span>
+          <span id="topRelayText">2/2 中继在线</span>
+        </span>
+        <button class="icon-btn" id="themeBtn" title="切换深色 / 浅色主题">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- VIEW 1: SERVER LIST (Relays) -->
+    <section class="view" id="view-servers">
+      <div class="page-head">
+        <div>
+          <div class="page-title">服务器列表 (中继平面)</div>
+          <div class="page-sub">独立于 <code>she11_commander.toml</code>，默认为空需手动添加，实时保存至本地 <code>she11_webui.json</code></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn" id="toggleEmptyServerDemoBtn">清空以体验默认空状态</button>
+          <button class="btn" id="probeAllServersBtn">全部探测 (check_server)</button>
+          <button class="btn primary" id="openAddServerBtn">+ 添加中继服务器</button>
+        </div>
+      </div>
+
+      <div id="serversContainer"></div>
+    </section>
+
+    <!-- VIEW 2: CLIENT LIST -->
+    <section class="view active" id="view-clients">
+      <div class="page-head">
+        <div>
+          <div class="page-title">客户端列表</div>
+          <div class="page-sub">点击节点「进入专注页」将在独立工作区打开该设备的交互终端与文件管理（点击别名可直接重命名并持久化）</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <input class="input" id="clientFilterInput" placeholder="搜索别名 / ID / 主机名 / 标签..." style="width:230px;" />
+          <select class="select" id="clientOsFilter">
+            <option value="all">全部平台</option>
+            <option value="windows">Windows</option>
+            <option value="linux">Linux / Termux</option>
+            <option value="online">仅在线</option>
+          </select>
+          <button class="btn" id="refreshClientsBtn">刷新列表</button>
+        </div>
+      </div>
+
+      <div id="clientsContainer"></div>
+    </section>
+
+    <!-- VIEW 3: SETTINGS (she11_webui.json) -->
+    <section class="view" id="view-settings">
+      <div class="page-head">
+        <div>
+          <div class="page-title">自定义配置</div>
+          <div class="page-sub">所有修改实时写入本地明文 JSON（<code>she11_webui.json</code>），重启 <code>commander --webui</code> 自动加载</div>
+        </div>
+        <button class="btn danger sm" id="resetSettingsBtn">恢复默认参数</button>
+      </div>
+
+      <div class="settings-layout">
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div class="card">
+            <div style="font-weight:700;margin-bottom:12px;">连接与终端偏好 (general)</div>
+            <div class="form-grid">
+              <div class="field">
+                <label>默认传输协议 (transport)</label>
+                <select class="select" id="cfgTransport">
+                  <option value="auto">auto (QUIC 优先，TCP 回退)</option>
+                  <option value="udp">udp (强制 QUIC)</option>
+                  <option value="tcp">tcp (强制 TLS/TCP)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>地址族偏好 (ip_protocol)</label>
+                <select class="select" id="cfgIPProto">
+                  <option value="auto">auto</option>
+                  <option value="prefer-ipv4">prefer-ipv4</option>
+                  <option value="prefer-ipv6">prefer-ipv6</option>
+                  <option value="ipv4">ipv4</option>
+                  <option value="ipv6">ipv6</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>默认 Shell 类型 (shell_type)</label>
+                <select class="select" id="cfgShell">
+                  <option value="default">default (由客户端自动选最佳)</option>
+                  <option value="pwsh">pwsh</option>
+                  <option value="fish">fish</option>
+                  <option value="zsh">zsh</option>
+                  <option value="bash">bash</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>操作超时时间 (timeout 秒)</label>
+                <input class="input mono" type="number" id="cfgTimeout" min="1" max="120" />
+              </div>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer;">
+              <input type="checkbox" id="cfgShowOffline" />
+              <span>在客户端列表中显示已设置过别名的离线节点（记住历史设备）</span>
+            </label>
+          </div>
+
+          <div class="card">
+            <div style="font-weight:700;margin-bottom:12px;">文件传输默认参数 (transfer)</div>
+            <div class="form-grid">
+              <div class="field">
+                <label>传输压缩 (compress)</label>
+                <select class="select" id="cfgCompress">
+                  <option value="zstd">zstd</option>
+                  <option value="gzip">gzip</option>
+                  <option value="none">none</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>zstd 压缩等级 (zstd_level)</label>
+                <select class="select" id="cfgZstdLevel">
+                  <option value="fastest">fastest</option>
+                  <option value="default">default</option>
+                  <option value="better">better</option>
+                  <option value="best">best</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>默认限速 (rate bytes/s，0 不限)</label>
+                <input class="input mono" type="number" id="cfgRate" min="0" />
+              </div>
+              <div class="field">
+                <label>空闲超时 (idle_timeout 秒)</label>
+                <input class="input mono" type="number" id="cfgIdleTimeout" min="10" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+            <span style="font-weight:700;">实时预览：she11_webui.json</span>
+            <span class="pill green">明文本地持久化</span>
+          </div>
+          <div class="json-preview" id="jsonLivePreview"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: FOCUSED CLIENT WORKSPACE PAGE -->
+    <section class="view flush" id="view-focus">
+      <div class="focus-header">
+        <div class="focus-left">
+          <button class="btn sm" id="backToClientsBtn">← 返回客户端列表</button>
+          <span style="font-weight:700;font-size:14px;" id="focusAliasTitle">—</span>
+          <span class="pill mono" id="focusIdPill">—</span>
+          <span class="pill accent mono" id="focusViaPill">—</span>
+        </div>
+        <div class="focus-right">
+          <div class="segmented" id="focusModeSwitch">
+            <button data-fmode="terminal" class="active">专注终端 (PTY)</button>
+            <button data-fmode="files">文件管理</button>
+            <button data-fmode="split">终端 + 文件分屏</button>
+          </div>
+          <button class="btn sm" id="popoutFocusBtn" title="在真实浏览器新窗口中独立打开此设备专注页">↗ 新窗口独立打开</button>
+          <button class="icon-btn" id="toggleFocusDrawerBtn" title="显示/隐藏节点详情与别名编辑">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="focus-body">
+        <div class="focus-main" id="focusMain">
+          <!-- Terminal Pane -->
+          <div class="focus-pane active" data-fpane="terminal">
+            <div class="term-bar">
+              <div class="term-tabs" id="focusTermTabs"></div>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <select class="select" id="focusShellSelect" style="padding:3px 7px;font-size:11.5px;"></select>
+                <button class="btn primary sm" id="focusNewShellBtn">+ 新标签</button>
+                <button class="btn sm" id="focusCtrlCBtn">Ctrl+C</button>
+                <button class="btn sm" id="focusDemoVimBtn" title="预览 xterm.js 承载 vim 全屏 TUI">模拟 vim</button>
+                <button class="btn sm" id="focusDemoTmuxBtn" title="预览 xterm.js 承载 tmux 分屏">模拟 tmux</button>
+                <button class="btn danger sm" id="focusCloseShellBtn">关闭会话</button>
+              </div>
+            </div>
+
+            <div class="term-surface" id="focusTermSurface">
+              <div id="focusTermLines"></div>
+              <div class="term-prompt" id="focusTermPrompt">
+                <span class="term-prompt-label" id="focusPromptLabel"></span>
+                <input class="term-input" id="focusTermInput" autocomplete="off" spellcheck="false" placeholder="输入命令 (试试 help, vim, tmux, ls, whoami, uname -a, clear)..." />
+              </div>
+
+              <!-- Simulated Full-Screen TUI (vim / tmux) -->
+              <div class="tui-overlay" id="tuiOverlay">
+                <div class="tui-body" id="tuiBody"></div>
+                <div class="tui-status">
+                  <span id="tuiStatusLeft">NORMAL · xterm.js + WebSocket 二进制流模式</span>
+                  <span>按 ESC 或点击 <button class="btn sm primary" id="exitTuiBtn" style="padding:1px 7px;">退出 TUI</button></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="term-footer">
+              <span id="focusTermInfo">xterm.js + FitAddon · WebSocket PTY</span>
+              <span id="focusTermSize">自适应列宽 (auto-fit)</span>
+            </div>
+          </div>
+
+          <!-- Files Pane -->
+          <div class="focus-pane" data-fpane="files">
+            <div class="files-toolbar">
+              <div class="crumbs" id="focusCrumbs"></div>
+              <button class="btn sm primary" id="focusUploadBtn">上传到当前目录 (file_put)</button>
+            </div>
+            <div style="flex:1;overflow:auto;">
+              <table class="tbl">
+                <thead>
+                  <tr>
+                    <th>名称</th>
+                    <th>大小</th>
+                    <th>权限</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="focusFileRows"></tbody>
+              </table>
+            </div>
+            <div style="padding:10px 14px;border-top:1px solid var(--border);background:var(--bg-panel);font-family:var(--mono);font-size:11.5px;color:var(--text-2);" id="focusFilePreview">
+              点击文件可预览 (file_read) 或直接触发下载 (file_get · SHA-256 校验)
+            </div>
+          </div>
+        </div>
+
+        <!-- Focus Right Drawer (Alias / Note / Caps) -->
+        <aside class="focus-drawer" id="focusDrawer">
+          <div>
+            <div style="font-weight:700;margin-bottom:8px;">节点别名与备注 (存 JSON)</div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <div class="field">
+                <label>别名 (alias)</label>
+                <input class="input" id="drawerAliasInput" placeholder="例如：香港跳板机" />
+              </div>
+              <div class="field">
+                <label>标签 (逗号分隔)</label>
+                <input class="input mono" id="drawerTagsInput" placeholder="prod, hk" />
+              </div>
+              <div class="field">
+                <label>备注 (note)</label>
+                <textarea class="input" id="drawerNoteInput" rows="2"></textarea>
+              </div>
+              <button class="btn primary sm" id="saveDrawerMetaBtn">保存节点信息</button>
+            </div>
+          </div>
+
+          <div style="border-top:1px solid var(--border);padding-top:12px;">
+            <div style="font-weight:700;margin-bottom:8px;">实时元数据</div>
+            <div class="kv" id="drawerMetaKV"></div>
+          </div>
+
+          <div style="border-top:1px solid var(--border);padding-top:12px;">
+            <div style="font-weight:700;margin-bottom:8px;">可用能力 (caps[])</div>
+            <div id="drawerCaps" style="display:flex;flex-wrap:wrap;gap:5px;"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- ADD/EDIT SERVER MODAL -->
+<div class="modal-bg" id="serverModal">
+  <div class="modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <strong style="font-size:15px;" id="serverModalTitle">添加中继服务器</strong>
+      <button class="icon-btn" id="closeServerModalBtn">×</button>
+    </div>
+    <div class="field">
+      <label>中继名称 (name)</label>
+      <input class="input" id="srvNameInput" placeholder="例如：relay-hk-01" />
+    </div>
+    <div class="field">
+      <label>Commander 平面地址 (host:port)</label>
+      <input class="input mono" id="srvAddrInput" placeholder="例如：hk.example.com:2079" />
+    </div>
+    <div class="field">
+      <label>Commander 密码 (password)</label>
+      <input class="input mono" type="password" id="srvPassInput" placeholder="填入 [[auth.commander]] 密码" />
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="btn" id="cancelServerModalBtn">取消</button>
+      <button class="btn primary" id="saveServerBtn">保存并测试连接</button>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toastBox"></div>
+
+<script>
+(() => {
+  // ---------------- Persistent Local Store Simulation (she11_webui.json) ----------------
+  const db = {
+    version: 1,
+    general: {
+      shell_type: "default",
+      transport: "auto",
+      ip_protocol: "auto",
+      timeout: 10,
+      theme: "dark",
+      show_offline_remembered: true
+    },
+    transfer: {
+      compress: "zstd",
+      zstd_level: "default",
+      rate: 0,
+      idle_timeout: 300
+    },
+    servers: [
+      { id: "srv-1", name: "relay-hk-01", addr: "hk1.relay.example:2079", password: "demo-pass-hk", enabled: true, status: "ok", proto: "QUIC", rtt: "18ms", conns: 3 },
+      { id: "srv-2", name: "relay-tyo-02", addr: "tyo2.relay.example:2079", password: "demo-pass-tyo", enabled: true, status: "ok", proto: "TLS/TCP", rtt: "44ms", conns: 2 }
+    ],
+    clients: {
+      "k7jfe5qf": { alias: "公司主力开发机", note: "Win11 办公环境", tags: ["dev", "win"], last_hostname: "WIN11-DEV-BOX", last_os: "windows", last_arch: "amd64" },
+      "onccspco": { alias: "新加坡 API 节点", note: "生产网关主控", tags: ["prod", "sg"], last_hostname: "prod-api-01.sg", last_os: "linux", last_arch: "amd64" },
+      "r9p2d4kx": { alias: "备用打包机（离线记忆）", note: "CI 闲时关机", tags: ["build"], last_hostname: "WIN-BUILD-AGENT", last_os: "windows", last_arch: "amd64" }
+    }
+  };
+
+  const liveRoster = [
+    {
+      id: "k7jfe5qf", hostname: "WIN11-DEV-BOX", os: "windows", arch: "amd64", username: "CORP\\ops",
+      observed_addr: "203.0.113.42:51904", via: "relay-hk-01", relays: ["relay-hk-01"],
+      shells: ["pwsh", "powershell", "cmd"], caps: ["exec_pipe", "file", "file_zstd", "file_inspect"],
+      online: true, cwd: "C:\\Users\\ops\\project",
+      files: {
+        "C:\\Users\\ops\\project": [
+          { name: "src", kind: "dir", size: 0, mode: "0755" },
+          { name: "README.md", kind: "file", size: 8188, mode: "0644", preview: "# she11\nHigh-performance SSH alternative for humans and AI agents." },
+          { name: "builder.py", kind: "file", size: 32624, mode: "0644", preview: "#!/usr/bin/env python3\n# cross-platform compiler for the she11 suite" }
+        ]
+      }
+    },
+    {
+      id: "onccspco", hostname: "prod-api-01.sg", os: "linux", arch: "amd64", username: "deploy",
+      observed_addr: "198.51.100.18:44312", via: "relay-hk-01", relays: ["relay-hk-01", "relay-tyo-02"],
+      shells: ["fish", "zsh", "bash", "sh"], caps: ["exec_pipe", "file", "file_zstd", "file_inspect"],
+      online: true, cwd: "/opt/she11",
+      files: {
+        "/opt/she11": [
+          { name: "logs", kind: "dir", size: 0, mode: "0755" },
+          { name: "she11_server.toml", kind: "file", size: 2140, mode: "0600", preview: "[identity]\nname = \"relay-hk-01\"" },
+          { name: "nginx.conf", kind: "file", size: 1290, mode: "0644", preview: "server {\n  listen 443 ssl http2;\n}" }
+        ]
+      }
+    },
+    {
+      id: "m4x9v2qa", hostname: "termux-pixel9", os: "linux", arch: "arm64", username: "u0_a291",
+      observed_addr: "192.0.2.77:39810", via: "relay-tyo-02", relays: ["relay-tyo-02"],
+      shells: ["zsh", "bash", "sh"], caps: ["exec_pipe", "file", "file_inspect"],
+      online: true, cwd: "/data/data/com.termux/files/home",
+      files: {
+        "/data/data/com.termux/files/home": [
+          { name: "notes.md", kind: "file", size: 610, mode: "0644", preview: "# Termux ARM64 node\nDoH enabled." }
+        ]
+      }
+    }
+  ];
+
+  // Runtime UI state
+  const ui = {
+    activeView: "clients",      // "servers" | "clients" | "settings" | "focus"
+    openClientIds: ["k7jfe5qf"],
+    focusedClientId: null,
+    focusMode: "terminal",      // "terminal" | "files" | "split"
+    editingServerId: null,
+    sessionsByClient: {},       // cid -> [{ sid, shell, lines }]
+    activeSidByClient: {}
+  };
+
+  // Init one demo session
+  ui.sessionsByClient["k7jfe5qf"] = [{
+    sid: "s-a901",
+    shell: "pwsh",
+    lines: [
+      { cls: "dim", text: "WebSocket PTY connected · xterm.js 终端就绪 (支持 vim / tmux 等全屏程序)" },
+      { cls: "cmd", text: "PS C:\\Users\\ops\\project> whoami" },
+      { cls: "ok", text: "corp\\ops" }
+    ]
+  }];
+  ui.activeSidByClient["k7jfe5qf"] = "s-a901";
+
+  const $ = s => document.querySelector(s);
+  const $$ = s => Array.from(document.querySelectorAll(s));
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+
+  function toast(msg, kind = "accent") {
+    const el = document.createElement("div");
+    el.className = "toast";
+    const col = kind === "green" ? "var(--green)" : kind === "red" ? "var(--red)" : kind === "amber" ? "var(--amber)" : "var(--accent)";
+    el.innerHTML = `<span class="dot" style="color:${col}"></span><span>${esc(msg)}</span>`;
+    $("#toastBox").appendChild(el);
+    setTimeout(() => el.remove(), 3000);
+  }
+
+  function mergedClients() {
+    const enabledRelays = new Set(db.servers.filter(s => s.enabled && s.status === "ok").map(s => s.name));
+    const map = new Map();
+
+    liveRoster.forEach(c => {
+      const visibleViaEnabled = c.relays.some(r => enabledRelays.has(r));
+      if (!visibleViaEnabled) return;
+      const meta = db.clients[c.id] || {};
+      map.set(c.id, { ...c, alias: meta.alias || "", note: meta.note || "", tags: meta.tags || [] });
+    });
+
+    if (db.general.show_offline_remembered) {
+      Object.entries(db.clients).forEach(([id, meta]) => {
+        if (!map.has(id)) {
+          map.set(id, {
+            id, hostname: meta.last_hostname || "unknown", os: meta.last_os || "linux",
+            arch: meta.last_arch || "amd64", username: "—", observed_addr: "offline",
+            via: "—", relays: [], shells: ["bash"], caps: [], online: false, cwd: "/",
+            files: {}, alias: meta.alias || "", note: meta.note || "", tags: meta.tags || []
+          });
+        }
+      });
+    }
+    return Array.from(map.values());
+  }
+
+  // ---------------- Navigation & Tabs ----------------
+  function switchView(view, cid = null) {
+    ui.activeView = view;
+    if (view === "focus" && cid) {
+      ui.focusedClientId = cid;
+      if (!ui.openClientIds.includes(cid)) ui.openClientIds.push(cid);
+    }
+    $$(".nav-item").forEach(n => n.classList.toggle("active", n.dataset.nav === view));
+    $$(".view").forEach(v => v.classList.remove("active"));
+    $("#view-" + view).classList.add("active");
+
+    renderTopTabs();
+    renderSidebarOpenClients();
+    if (view === "servers") renderServers();
+    if (view === "clients") renderClients();
+    if (view === "settings") renderSettings();
+    if (view === "focus") renderFocusPage();
+  }
+
+  function renderTopTabs() {
+    const baseLabel = ui.activeView === "servers" ? "服务器列表" : ui.activeView === "settings" ? "自定义配置" : "控制台 · 客户端列表";
+    const isMainActive = ui.activeView !== "focus";
+    let html = `
+      <button class="win-tab ${isMainActive ? "active" : ""}" data-tab-home="1">
+        <span>🏠</span>
+        <span>${baseLabel}</span>
+      </button>
+    `;
+    const all = mergedClients();
+    ui.openClientIds.forEach(cid => {
+      const c = all.find(x => x.id === cid) || { id: cid, hostname: cid, alias: db.clients[cid]?.alias || "", online: false };
+      const label = c.alias || c.hostname;
+      const isAct = ui.activeView === "focus" && ui.focusedClientId === cid;
+      html += `
+        <div class="win-tab ${isAct ? "active" : ""}" data-tab-cid="${cid}" style="cursor:pointer;">
+          <span class="dot" style="color:${c.online ? "var(--green)" : "var(--text-3)"}"></span>
+          <span>${esc(label)}</span>
+          <span class="mono" style="font-size:10.5px;color:var(--text-3);">${cid}</span>
+          <button class="x" data-close-tab="${cid}" title="关闭此专注页">×</button>
+        </div>
+      `;
+    });
+    $("#openTabsBar").innerHTML = html;
+
+    $("[data-tab-home]").onclick = () => switchView(ui.activeView === "focus" ? "clients" : ui.activeView);
+    $$("[data-tab-cid]").forEach(el => {
+      el.onclick = e => {
+        if (e.target.dataset.closeTab) return;
+        switchView("focus", el.dataset.tabCid);
+      };
+    });
+    $$("[data-close-tab]").forEach(btn => {
+      btn.onclick = e => {
+        e.stopPropagation();
+        const cid = btn.dataset.closeTab;
+        ui.openClientIds = ui.openClientIds.filter(x => x !== cid);
+        if (ui.activeView === "focus" && ui.focusedClientId === cid) {
+          if (ui.openClientIds.length) switchView("focus", ui.openClientIds[ui.openClientIds.length - 1]);
+          else switchView("clients");
+        } else {
+          renderTopTabs();
+          renderSidebarOpenClients();
+        }
+      };
+    });
+  }
+
+  function renderSidebarOpenClients() {
+    const all = mergedClients();
+    $("#sidebarOpenClients").innerHTML = ui.openClientIds.map(cid => {
+      const c = all.find(x => x.id === cid) || { id: cid, hostname: cid, alias: db.clients[cid]?.alias || "", online: false };
+      const act = ui.activeView === "focus" && ui.focusedClientId === cid;
+      return `
+        <button class="nav-item ${act ? "active" : ""}" data-quick-cid="${cid}">
+          <span class="nav-item-left">
+            <span class="dot" style="color:${c.online ? "var(--green)" : "var(--text-3)"}"></span>
+            <span class="nav-label">${esc(c.alias || c.hostname)}</span>
+          </span>
+          <span class="nav-badge mono">${cid.slice(0, 4)}</span>
+        </button>
+      `;
+    }).join("") || `<div class="nav-label" style="padding:4px 10px;font-size:11.5px;color:var(--text-3);">点击任意客户端打开</div>`;
+
+    $$("[data-quick-cid]").forEach(b => {
+      b.onclick = () => switchView("focus", b.dataset.quickCid);
+    });
+  }
+
+  function updateGlobalBadges() {
+    const enabled = db.servers.filter(s => s.enabled);
+    const okCount = enabled.filter(s => s.status === "ok").length;
+    $("#navServerCount").textContent = db.servers.length;
+    const onlineClients = mergedClients().filter(c => c.online).length;
+    $("#navClientCount").textContent = onlineClients;
+    $("#topRelayText").textContent = db.servers.length === 0 ? "未配置中继" : `${okCount}/${enabled.length} 中继在线`;
+    $("#topRelayPill").className = `pill ${okCount > 0 ? "green" : db.servers.length === 0 ? "amber" : "red"}`;
+  }
+
+  // ---------------- View 1: Servers ----------------
+  function renderServers() {
+    updateGlobalBadges();
+    const box = $("#serversContainer");
+    if (db.servers.length === 0) {
+      box.innerHTML = `
+        <div class="empty-state">
+          <div style="font-size:28px;">🛰️</div>
+          <div style="font-size:15px;font-weight:700;">尚未添加任何中继服务器</div>
+          <div style="color:var(--text-2);max-width:440px;">
+            WebUI 默认不读取命令行 TOML 配置，保持完全独立。请手动添加您的第一个 Relay 服务器（将持久化到 <code>she11_webui.json</code>）。
+          </div>
+          <div style="display:flex;gap:8px;margin-top:6px;">
+            <button class="btn primary" id="emptyAddServerBtn">+ 手动添加中继</button>
+            <button class="btn" id="restoreSampleServersBtn">恢复演示中继</button>
+          </div>
+        </div>
+      `;
+      $("#emptyAddServerBtn").onclick = () => openServerModal();
+      $("#restoreSampleServersBtn").onclick = () => {
+        db.servers = [
+          { id: "srv-1", name: "relay-hk-01", addr: "hk1.relay.example:2079", password: "demo-pass-hk", enabled: true, status: "ok", proto: "QUIC", rtt: "18ms", conns: 3 },
+          { id: "srv-2", name: "relay-tyo-02", addr: "tyo2.relay.example:2079", password: "demo-pass-tyo", enabled: true, status: "ok", proto: "TLS/TCP", rtt: "44ms", conns: 2 }
+        ];
+        renderServers();
+        toast("已恢复演示中继列表", "green");
+      };
+      return;
+    }
+
+    box.innerHTML = `
+      <div class="table-card">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>状态</th>
+              <th>中继名称</th>
+              <th>Commander 平面地址</th>
+              <th>密码</th>
+              <th>传输 / RTT</th>
+              <th>启用</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${db.servers.map(s => `
+              <tr>
+                <td><span class="pill ${s.enabled ? (s.status === "ok" ? "green" : "red") : ""}">${!s.enabled ? "已禁用" : s.status === "ok" ? "在线" : "不可达"}</span></td>
+                <td><strong>${esc(s.name)}</strong></td>
+                <td class="mono">${esc(s.addr)}</td>
+                <td class="mono" style="color:var(--text-3);">••••••••</td>
+                <td class="mono">${s.proto || "auto"} · ${s.rtt || "—"}</td>
+                <td><input type="checkbox" ${s.enabled ? "checked" : ""} data-toggle-srv="${s.id}" /></td>
+                <td style="display:flex;gap:6px;">
+                  <button class="btn sm" data-edit-srv="${s.id}">编辑</button>
+                  <button class="btn danger sm" data-del-srv="${s.id}">删除</button>
+                </td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    $$("[data-toggle-srv]").forEach(cb => {
+      cb.onchange = () => {
+        const s = db.servers.find(x => x.id === cb.dataset.toggleSrv);
+        if (s) { s.enabled = cb.checked; renderServers(); toast(`${s.name} 已${s.enabled ? "启用" : "禁用"}（已写入 JSON）`); }
+      };
+    });
+    $$("[data-edit-srv]").forEach(btn => {
+      btn.onclick = () => openServerModal(btn.dataset.editSrv);
+    });
+    $$("[data-del-srv]").forEach(btn => {
+      btn.onclick = () => {
+        db.servers = db.servers.filter(x => x.id !== btn.dataset.delSrv);
+        renderServers();
+        toast("已删除中继服务器并同步至 she11_webui.json", "amber");
+      };
+    });
+  }
+
+  function openServerModal(id = null) {
+    ui.editingServerId = id;
+    const s = id ? db.servers.find(x => x.id === id) : null;
+    $("#serverModalTitle").textContent = s ? "编辑中继服务器" : "添加中继服务器";
+    $("#srvNameInput").value = s ? s.name : "";
+    $("#srvAddrInput").value = s ? s.addr : "";
+    $("#srvPassInput").value = "";
+    $("#srvPassInput").placeholder = s ? "留空则保留原密码" : "填入 [[auth.commander]] 密码";
+    $("#serverModal").classList.add("open");
+  }
+
+  // ---------------- View 2: Clients ----------------
+  function renderClients() {
+    updateGlobalBadges();
+    const q = ($("#clientFilterInput").value || "").trim().toLowerCase();
+    const osF = $("#clientOsFilter").value;
+    const rows = mergedClients().filter(c => {
+      if (osF === "windows" && c.os !== "windows") return false;
+      if (osF === "linux" && c.os !== "linux") return false;
+      if (osF === "online" && !c.online) return false;
+      if (q && !(c.id.includes(q) || c.hostname.toLowerCase().includes(q) || c.alias.toLowerCase().includes(q) || c.tags.join(",").toLowerCase().includes(q))) return false;
+      return true;
+    });
+
+    const box = $("#clientsContainer");
+    if (db.servers.filter(s => s.enabled).length === 0 && rows.length === 0) {
+      box.innerHTML = `
+        <div class="empty-state">
+          <div style="font-size:15px;font-weight:700;">暂无可用中继，无法拉取在线客户端</div>
+          <div style="color:var(--text-2);">请先前往左侧「服务器列表」添加并启用至少一个 Relay。</div>
+          <button class="btn primary" id="goServersBtn">前往服务器列表</button>
+        </div>
+      `;
+      $("#goServersBtn").onclick = () => switchView("servers");
+      return;
+    }
+
+    box.innerHTML = `
+      <div class="table-card">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>设备别名 / ID (点击别名可改)</th>
+              <th>主机名 &amp; 平台</th>
+              <th>中继路径 (via)</th>
+              <th>标签</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(c => `
+              <tr>
+                <td>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <span class="dot" style="color:${c.online ? "var(--green)" : "var(--text-3)"}"></span>
+                    <div>
+                      <button class="alias-btn" data-rename-cid="${c.id}" title="点击修改别名">
+                        <span>${esc(c.alias || c.hostname)}</span>
+                        <span style="font-size:11px;color:var(--text-3);">✎</span>
+                      </button>
+                      <div class="mono" style="font-size:11px;color:var(--text-2);">${c.id} · ${c.online ? esc(c.observed_addr) : "离线（JSON 已记忆）"}</div>
+                    </div>
+                  </div>
+                </td>
+                <td>
+                  <div>${esc(c.hostname)}</div>
+                  <div class="mono" style="font-size:11px;color:var(--text-2);">${c.os}/${c.arch} · ${esc(c.username)}</div>
+                </td>
+                <td class="mono">${esc(c.via)}</td>
+                <td>
+                  ${c.tags.map(t => `<span class="pill" style="margin-right:4px;">${esc(t)}</span>`).join("") || `<span style="color:var(--text-3);">—</span>`}
+                </td>
+                <td>
+                  <button class="btn primary sm" data-focus-cid="${c.id}" ${!c.online ? "disabled" : ""}>
+                    ${c.online ? "进入专注页 (Shell / 文件) →" : "离线不可连接"}
+                  </button>
+                </td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    $$("[data-focus-cid]").forEach(btn => {
+      btn.onclick = () => switchView("focus", btn.dataset.focusCid);
+    });
+    $$("[data-rename-cid]").forEach(btn => {
+      btn.onclick = () => {
+        const cid = btn.dataset.renameCid;
+        const cur = db.clients[cid]?.alias || "";
+        const next = prompt(`设置节点 ${cid} 的记忆别名（将保存到 she11_webui.json）：`, cur);
+        if (next !== null) {
+          db.clients[cid] = { ...(db.clients[cid] || {}), alias: next.trim() };
+          renderClients();
+          renderTopTabs();
+          renderSidebarOpenClients();
+          toast(`已保存别名「${next.trim() || "已清除"}」`, "green");
+        }
+      };
+    });
+  }
+
+  // ---------------- View 3: Settings ----------------
+  function renderSettings() {
+    $("#cfgTransport").value = db.general.transport;
+    $("#cfgIPProto").value = db.general.ip_protocol;
+    $("#cfgShell").value = db.general.shell_type;
+    $("#cfgTimeout").value = db.general.timeout;
+    $("#cfgShowOffline").checked = db.general.show_offline_remembered;
+    $("#cfgCompress").value = db.transfer.compress;
+    $("#cfgZstdLevel").value = db.transfer.zstd_level;
+    $("#cfgRate").value = db.transfer.rate;
+    $("#cfgIdleTimeout").value = db.transfer.idle_timeout;
+    $("#jsonLivePreview").textContent = JSON.stringify(db, null, 2);
+  }
+
+  // ---------------- View 4: Focused Client Page ----------------
+  function getFocusedClient() {
+    return mergedClients().find(c => c.id === ui.focusedClientId) || mergedClients()[0];
+  }
+
+  function renderFocusPage() {
+    const c = getFocusedClient();
+    if (!c) return;
+    $("#focusAliasTitle").textContent = c.alias || c.hostname;
+    $("#focusIdPill").textContent = `${c.id} · ${c.os}/${c.arch}`;
+    $("#focusViaPill").textContent = `via ${c.via}`;
+    $("#focusShellSelect").innerHTML = c.shells.map(s => `<option value="${s}">${s}</option>`).join("");
+
+    // Drawer metadata
+    const meta = db.clients[c.id] || {};
+    $("#drawerAliasInput").value = meta.alias || "";
+    $("#drawerTagsInput").value = (meta.tags || []).join(", ");
+    $("#drawerNoteInput").value = meta.note || "";
+    $("#drawerMetaKV").innerHTML = `
+      <span class="k">hostname</span><span class="v">${esc(c.hostname)}</span>
+      <span class="k">username</span><span class="v">${esc(c.username)}</span>
+      <span class="k">observed</span><span class="v">${esc(c.observed_addr)}</span>
+      <span class="k">relays</span><span class="v">${esc(c.relays.join(", "))}</span>
+    `;
+    $("#drawerCaps").innerHTML = c.caps.map(cap => `<span class="pill green mono">${cap}</span>`).join("");
+
+    // Ensure at least one session exists
+    if (!ui.sessionsByClient[c.id] || ui.sessionsByClient[c.id].length === 0) {
+      const sid = "s-" + Math.random().toString(16).slice(2, 6);
+      ui.sessionsByClient[c.id] = [{
+        sid, shell: c.shells[0],
+        lines: [{ cls: "dim", text: `start_shell ok · sid=${sid} · ${c.shells[0]} · xterm.js PTY ready` }]
+      }];
+      ui.activeSidByClient[c.id] = sid;
+    }
+
+    renderFocusTerminal(c);
+    renderFocusFiles(c);
+  }
+
+  function renderFocusTerminal(c) {
+    const list = ui.sessionsByClient[c.id] || [];
+    const activeSid = ui.activeSidByClient[c.id] || list[0]?.sid;
+    $("#focusTermTabs").innerHTML = list.map(s => `
+      <button class="term-tab ${s.sid === activeSid ? "active" : ""}" data-fsid="${s.sid}">
+        <span>${s.shell} · ${s.sid}</span>
+      </button>
+    `).join("");
+
+    $$("[data-fsid]").forEach(b => {
+      b.onclick = () => { ui.activeSidByClient[c.id] = b.dataset.fsid; renderFocusTerminal(c); };
+    });
+
+    const sess = list.find(s => s.sid === activeSid);
+    if (!sess) return;
+    $("#focusTermLines").innerHTML = sess.lines.map(l => `<div class="term-line ${l.cls}">${esc(l.text)}</div>`).join("");
+    $("#focusPromptLabel").textContent = c.os === "windows" ? `PS ${c.cwd}>` : `${c.username}@${c.hostname} ${c.cwd}$`;
+    $("#focusTermInfo").textContent = `session=${sess.sid} (${sess.shell}) · xterm.js + WebSocket`;
+    $("#focusTermSurface").scrollTop = $("#focusTermSurface").scrollHeight;
+  }
+
+  function showTUI(kind) {
+    const c = getFocusedClient();
+    if (kind === "vim") {
+      $("#tuiStatusLeft").textContent = `VIM - ${c.os === "windows" ? "README.md" : "nginx.conf"} (全屏 TUI 演示)`;
+      $("#tuiBody").textContent =
+`  1  # she11
+  2  
+  3  High-performance SSH alternative for humans and AI agents.
+  4  QUIC-first transport, sessions that survive network drops.
+  5  
+  6  * 真实环境中通过 xterm.js + WebSocket 透传原始 PTY 字节流
+  7  * 完美兼容 vim / nvim / tmux / htop 等全屏交互程序
+  ~
+  ~
+  ~
+-- INSERT --                                                  7,58          All`;
+    } else {
+      $("#tuiStatusLeft").textContent = `tmux [0:bash*] 1:logs  (分屏 TUI 演示)`;
+      $("#tuiBody").textContent =
+`┌─────────────────────────────┬─────────────────────────────┐
+│ ${c.username}@${c.hostname}:~ $ htop     │ ${c.username}@${c.hostname}:~ $ tail -f log│
+│   CPU[||||||||     42.1%]   │ 21:52:01 INFO quic ok       │
+│   Mem[||||||       1.8G/8G] │ 21:52:04 INFO pty rx 248B   │
+│   PID USER   PRI  NI  CMD   │ 21:52:09 INFO keepalive     │
+│   942 root    20   0 she11  │                             │
+└─────────────────────────────┴─────────────────────────────┘
+[0] 0:bash*                                      "prod" 21:52`;
+    }
+    $("#tuiOverlay").classList.add("active");
+  }
+
+  function renderFocusFiles(c) {
+    $("#focusCrumbs").innerHTML = `<span class="crumb cur">${esc(c.cwd)}</span>`;
+    const files = c.files[c.cwd] || [];
+    $("#focusFileRows").innerHTML = files.map(f => `
+      <tr data-fclick="${esc(f.name)}" style="cursor:pointer;">
+        <td>${f.kind === "dir" ? "📁" : "📄"} ${esc(f.name)}</td>
+        <td class="mono">${f.kind === "dir" ? "—" : f.size + " B"}</td>
+        <td class="mono">${f.mode}</td>
+        <td><button class="btn sm" data-fdl="${esc(f.name)}">下载</button></td>
+      </tr>
+    `).join("") || `<tr><td colspan="4" style="text-align:center;color:var(--text-3);padding:20px;">空目录</td></tr>`;
+
+    $$("[data-fclick]").forEach(tr => {
+      tr.onclick = e => {
+        if (e.target.dataset.fdl) {
+          toast(`正在流式下载 ${e.target.dataset.fdl} (${db.transfer.compress}, SHA-256 校验)...`, "green");
+          return;
+        }
+        const f = files.find(x => x.name === tr.dataset.fclick);
+        if (f && f.preview) $("#focusFilePreview").textContent = `[file_read: ${f.name}]\n` + f.preview;
+      };
+    });
+  }
+
+  // ---------------- Event Bindings ----------------
+  $("#collapseNavBtn").onclick = () => $("#navRail").classList.toggle("collapsed");
+  $$(".nav-item[data-nav]").forEach(b => b.onclick = () => switchView(b.dataset.nav));
+  $("#themeBtn").onclick = () => {
+    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    db.general.theme = next;
+    if (ui.activeView === "settings") renderSettings();
+  };
+
+  $("#openAddServerBtn").onclick = () => openServerModal();
+  $("#closeServerModalBtn").onclick = () => $("#serverModal").classList.remove("open");
+  $("#cancelServerModalBtn").onclick = () => $("#serverModal").classList.remove("open");
+  $("#saveServerBtn").onclick = () => {
+    const name = $("#srvNameInput").value.trim();
+    const addr = $("#srvAddrInput").value.trim();
+    const pass = $("#srvPassInput").value;
+    if (!name || !addr) { toast("请填写名称和地址", "red"); return; }
+    if (ui.editingServerId) {
+      const s = db.servers.find(x => x.id === ui.editingServerId);
+      if (s) { s.name = name; s.addr = addr; if (pass) s.password = pass; }
+    } else {
+      db.servers.push({ id: "srv-" + Date.now().toString(36), name, addr, password: pass || "secret", enabled: true, status: "ok", proto: "QUIC", rtt: "21ms", conns: 1 });
+    }
+    $("#serverModal").classList.remove("open");
+    renderServers();
+    toast(`已保存中继 ${name} 至 she11_webui.json`, "green");
+  };
+
+  $("#toggleEmptyServerDemoBtn").onclick = () => {
+    db.servers = [];
+    renderServers();
+    toast("已清空服务器列表，当前展示首次启动的空状态", "amber");
+  };
+  $("#probeAllServersBtn").onclick = () => toast(`探测完成：${db.servers.filter(s => s.enabled).length} 个中继在线`, "green");
+  $("#clientFilterInput").oninput = renderClients;
+  $("#clientOsFilter").onchange = renderClients;
+  $("#refreshClientsBtn").onclick = () => { renderClients(); toast("已从已启用中继同步最新在线设备", "green"); };
+
+  // Settings bindings
+  ["cfgTransport", "cfgIPProto", "cfgShell", "cfgTimeout", "cfgShowOffline", "cfgCompress", "cfgZstdLevel", "cfgRate", "cfgIdleTimeout"].forEach(id => {
+    $("#" + id).onchange = () => {
+      db.general.transport = $("#cfgTransport").value;
+      db.general.ip_protocol = $("#cfgIPProto").value;
+      db.general.shell_type = $("#cfgShell").value;
+      db.general.timeout = Number($("#cfgTimeout").value) || 10;
+      db.general.show_offline_remembered = $("#cfgShowOffline").checked;
+      db.transfer.compress = $("#cfgCompress").value;
+      db.transfer.zstd_level = $("#cfgZstdLevel").value;
+      db.transfer.rate = Number($("#cfgRate").value) || 0;
+      db.transfer.idle_timeout = Number($("#cfgIdleTimeout").value) || 300;
+      renderSettings();
+      toast("配置已自动保存到 she11_webui.json");
+    };
+  });
+  $("#resetSettingsBtn").onclick = () => {
+    db.general = { shell_type: "default", transport: "auto", ip_protocol: "auto", timeout: 10, theme: "dark", show_offline_remembered: true };
+    db.transfer = { compress: "zstd", zstd_level: "default", rate: 0, idle_timeout: 300 };
+    renderSettings();
+    toast("已恢复默认参数", "amber");
+  };
+
+  // Focus page bindings
+  $("#backToClientsBtn").onclick = () => switchView("clients");
+  $("#toggleFocusDrawerBtn").onclick = () => $("#focusDrawer").classList.toggle("hidden");
+  $$("#focusModeSwitch button").forEach(b => {
+    b.onclick = () => {
+      ui.focusMode = b.dataset.fmode;
+      $$("#focusModeSwitch button").forEach(x => x.classList.toggle("active", x.dataset.fmode === ui.focusMode));
+      const fm = $("#focusMain");
+      fm.classList.toggle("split-mode", ui.focusMode === "split");
+      $$(".focus-pane").forEach(p => p.classList.toggle("active", p.dataset.fpane === ui.focusMode));
+    };
+  });
+
+  $("#saveDrawerMetaBtn").onclick = () => {
+    const c = getFocusedClient();
+    db.clients[c.id] = {
+      ...(db.clients[c.id] || {}),
+      alias: $("#drawerAliasInput").value.trim(),
+      tags: $("#drawerTagsInput").value.split(",").map(x => x.trim()).filter(Boolean),
+      note: $("#drawerNoteInput").value.trim(),
+      last_hostname: c.hostname, last_os: c.os, last_arch: c.arch
+    };
+    renderFocusPage();
+    renderTopTabs();
+    renderSidebarOpenClients();
+    toast("节点别名与备注已保存至 she11_webui.json", "green");
+  };
+
+  $("#focusNewShellBtn").onclick = () => {
+    const c = getFocusedClient();
+    const sh = $("#focusShellSelect").value;
+    const sid = "s-" + Math.random().toString(16).slice(2, 6);
+    ui.sessionsByClient[c.id].push({ sid, shell: sh, lines: [{ cls: "dim", text: `new session ${sid} (${sh}) opened` }] });
+    ui.activeSidByClient[c.id] = sid;
+    renderFocusTerminal(c);
+  };
+  $("#focusCloseShellBtn").onclick = () => {
+    const c = getFocusedClient();
+    const list = ui.sessionsByClient[c.id] || [];
+    const cur = ui.activeSidByClient[c.id];
+    ui.sessionsByClient[c.id] = list.filter(s => s.sid !== cur);
+    if (ui.sessionsByClient[c.id].length) ui.activeSidByClient[c.id] = ui.sessionsByClient[c.id][0].sid;
+    renderFocusPage();
+  };
+  $("#focusCtrlCBtn").onclick = () => {
+    const c = getFocusedClient();
+    const s = (ui.sessionsByClient[c.id] || []).find(x => x.sid === ui.activeSidByClient[c.id]);
+    if (s) { s.lines.push({ cls: "warn", text: "^C" }); renderFocusTerminal(c); }
+  };
+  $("#focusDemoVimBtn").onclick = () => showTUI("vim");
+  $("#focusDemoTmuxBtn").onclick = () => showTUI("tmux");
+  $("#exitTuiBtn").onclick = () => $("#tuiOverlay").classList.remove("active");
+  window.addEventListener("keydown", e => {
+    if (e.key === "Escape" && $("#tuiOverlay").classList.contains("active")) {
+      $("#tuiOverlay").classList.remove("active");
+    }
+  });
+
+  $("#focusTermSurface").onclick = () => $("#focusTermInput").focus();
+  $("#focusTermInput").onkeydown = e => {
+    if (e.key !== "Enter") return;
+    const raw = e.target.value.trim();
+    e.target.value = "";
+    const c = getFocusedClient();
+    const s = (ui.sessionsByClient[c.id] || []).find(x => x.sid === ui.activeSidByClient[c.id]);
+    if (!s) return;
+    s.lines.push({ cls: "cmd", text: `${$("#focusPromptLabel").textContent} ${raw}` });
+    if (!raw) { renderFocusTerminal(c); return; }
+    const low = raw.toLowerCase();
+    if (low === "clear" || low === "cls") { s.lines = []; renderFocusTerminal(c); return; }
+    if (low === "vim" || low.startsWith("vim ")) { showTUI("vim"); renderFocusTerminal(c); return; }
+    if (low === "tmux") { showTUI("tmux"); renderFocusTerminal(c); return; }
+    let out = `[mock ${s.shell}] ${raw} -> exit=0`;
+    if (low === "help") out = "试试输入: vim | tmux | whoami | uname -a | ls | clear";
+    else if (low === "whoami") out = c.username;
+    else if (low === "uname -a") out = c.os === "windows" ? "Windows_NT x86_64" : `Linux ${c.hostname} ${c.arch}`;
+    else if (low === "ls" || low === "dir") out = (c.files[c.cwd] || []).map(f => f.name).join("  ");
+    s.lines.push({ cls: "ok", text: out });
+    renderFocusTerminal(c);
+  };
+
+  $("#focusUploadBtn").onclick = () => toast("已触发浏览器文件选择，将通过 file_put 流式上传", "green");
+  $("#popoutFocusBtn").onclick = () => {
+    const c = getFocusedClient();
+    toast(`正式版本中此处会打开独立新窗口 /client/${c.id}（专注单节点全屏终端与文件）`, "accent");
+  };
+
+  // Boot
+  renderTopTabs();
+  renderSidebarOpenClients();
+  renderClients();
+})();
+</script>
+</body>
+</html>
