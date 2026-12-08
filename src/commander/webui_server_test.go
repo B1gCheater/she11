@@ -129,3 +129,18 @@ func TestWebUIStaticAssetsEmbedded(t *testing.T) {
 		}
 	}
 }
+
+func TestProbeUnknownServerID(t *testing.T) {
+	w := testWebUI(t)
+	mux := http.NewServeMux()
+	w.routes(mux)
+	req := httptest.NewRequest(http.MethodPost, "/api/servers/probe?id=does-not-exist", nil)
+	rec := httptest.NewRecorder()
+	w.withGuards(mux).ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "not found") {
+		t.Fatalf("unexpected body: %s", rec.Body.String())
+	}
+}

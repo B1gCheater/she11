@@ -19,7 +19,7 @@ import { powerShell as powershell } from "@codemirror/legacy-modes/mode/powershe
 import { toml } from "@codemirror/legacy-modes/mode/toml";
 
 const LANGS = [
-  { id: "plain", label: "纯文本" },
+  { id: "plain", label: "Plain text" },
   { id: "python", label: "Python" },
   { id: "cpp", label: "C / C++" },
   { id: "rust", label: "Rust" },

@@ -15,11 +15,11 @@ import (
 // localStorage flag; afterwards the full UI loads normally.
 
 const desktopOnlyHTML = `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>she11 · 需要桌面浏览器</title>
+<title>she11 - desktop browser required</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -28,7 +28,7 @@ const desktopOnlyHTML = `<!DOCTYPE html>
     padding: 28px 20px;
     background: radial-gradient(900px 500px at 50% -10%, #16203a 0%, #0b0d12 60%);
     color: #d7def0;
-    font: 15px/1.7 -apple-system, "Segoe UI", "Microsoft YaHei", Roboto, sans-serif;
+    font: 15px/1.7 -apple-system, "Segoe UI", Roboto, sans-serif;
   }
   .card {
     width: 100%; max-width: 460px; padding: 30px 26px;
@@ -56,12 +56,12 @@ const desktopOnlyHTML = `<!DOCTYPE html>
 <body>
   <main class="card">
     <div class="logo">&gt;_</div>
-    <h1>she11 WebUI 仅支持桌面浏览器</h1>
-    <p>这个控制台包含终端、多栏文件管理和代码编辑器，手机屏幕放不下，所以这里不渲染界面。</p>
-    <p>请在电脑上通过 SSH 隧道打开，例如：</p>
+    <h1>she11 WebUI requires a desktop browser</h1>
+    <p>This console is built for terminals, a multi-column file manager and a code editor. A phone screen cannot fit it, so the interface is not rendered here.</p>
+    <p>Open it from a computer over an SSH tunnel, for example:</p>
     <code>ssh -N -L 127.0.0.1:1337:127.0.0.1:1337 root@your-host</code>
     <div class="foot">
-      <a href="/?desktop=1">识别错误？仍要强制打开（布局会错乱）</a>
+      <a href="/?desktop=1">Wrong detection? Open anyway (layout will break)</a>
     </div>
   </main>
 </body>

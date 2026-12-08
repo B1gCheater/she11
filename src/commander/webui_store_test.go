@@ -177,3 +177,55 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+func TestWebUIServerTransportOverride(t *testing.T) {
+	s, err := NewWebUIStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.AddServer(WebUIServer{Name: "a", Addr: "a.example.com:3000", Password: "pw", Transport: "udp", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enabled := s.EnabledServers()
+	if len(enabled) != 1 || enabled[0].Transport != "udp" {
+		t.Fatalf("enabled servers = %+v, want transport udp", enabled)
+	}
+	if dto := s.ServerDTOs(); len(dto) != 1 || dto[0].Transport != "udp" {
+		t.Fatalf("DTO transport = %+v", dto)
+	}
+
+	if err := s.UpdateServer(id, WebUIServer{Transport: "tcp", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.EnabledServers()[0].Transport; got != "tcp" {
+		t.Fatalf("updated transport = %q, want tcp", got)
+	}
+
+	// Invalid values fall back to "inherit" instead of failing at dial time.
+	if err := s.UpdateServer(id, WebUIServer{Transport: "quic", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.EnabledServers()[0].Transport; got != "" {
+		t.Fatalf("invalid transport not normalised: %q", got)
+	}
+}
+
+func TestWebUISetClientMetaClearsAlias(t *testing.T) {
+	s, err := NewWebUIStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetClientMeta("abc12345", WebUIClientMeta{Alias: "dev-box"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Snapshot().Clients["abc12345"].Alias; got != "dev-box" {
+		t.Fatalf("alias = %q, want dev-box", got)
+	}
+	if err := s.SetClientMeta("abc12345", WebUIClientMeta{Alias: ""}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Snapshot().Clients["abc12345"].Alias; got != "" {
+		t.Fatalf("alias not cleared: %q", got)
+	}
+}

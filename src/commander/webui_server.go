@@ -278,7 +278,7 @@ func (w *WebUI) handleState(rw http.ResponseWriter, r *http.Request) {
 	for _, srv := range d.Servers {
 		servers = append(servers, WebUIServerDTO{
 			ID: srv.ID, Name: srv.Name, Addr: srv.Addr,
-			HasPassword: srv.Password != "", Enabled: srv.Enabled,
+			HasPassword: srv.Password != "", Transport: srv.Transport, Enabled: srv.Enabled,
 		})
 	}
 	writeJSON(rw, http.StatusOK, webUIState{
@@ -346,13 +346,37 @@ type webUIRelayRow struct {
 
 func (w *WebUI) handleProbe(rw http.ResponseWriter, r *http.Request) {
 	servers := w.store.EnabledServers()
+	// ?id= probes one specific server regardless of its enabled checkbox.
+	// The bulk button keeps probing checked servers only.
+	if id := strings.TrimSpace(r.URL.Query().Get("id")); id != "" {
+		found := false
+		for _, srv := range w.store.Snapshot().Servers {
+			if srv.ID == id {
+				servers = []ServerConf{{Name: srv.Name, Addr: srv.Addr, Password: srv.Password, Transport: srv.Transport}}
+				found = true
+				break
+			}
+		}
+		if !found {
+			writeAPIError(rw, http.StatusNotFound, fmt.Errorf("server %q not found", id))
+			return
+		}
+	}
 	c := w.commanderForCall()
 	rows, reachable := c.probeServers(servers)
+	effective := func(name, addr string) string {
+		for _, srv := range servers {
+			if srv.Name == name && srv.Addr == addr && srv.Transport != "" {
+				return srv.Transport
+			}
+		}
+		return w.transportKind()
+	}
 	out := make([]webUIRelayRow, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, webUIRelayRow{
 			Name: row.name, Addr: row.addr, Status: row.status,
-			Clients: row.clients, Uptime: row.uptime, Protocol: w.transportKind(),
+			Clients: row.clients, Uptime: row.uptime, Protocol: effective(row.name, row.addr),
 		})
 	}
 	writeJSON(rw, http.StatusOK, map[string]interface{}{
@@ -374,7 +398,6 @@ type webUIClient struct {
 	MaxShell       int      `json:"max_shell,omitempty"`
 	Online         bool     `json:"online"`
 	Alias          string   `json:"alias,omitempty"`
-	Note           string   `json:"note,omitempty"`
 	Tags           []string `json:"tags,omitempty"`
 	LastSeen       string   `json:"last_seen,omitempty"`
 }
@@ -396,7 +419,7 @@ func (w *WebUI) handleClients(rw http.ResponseWriter, r *http.Request) {
 			Username: cl.Username, Shells: cl.Shells, Caps: cl.Caps,
 			ObservedAddr: cl.ObservedAddr, Via: cl.Via,
 			ActiveSessions: cl.ActiveSessions, MaxShell: cl.MaxShell,
-			Online: true, Alias: meta.Alias, Note: meta.Note, Tags: meta.Tags,
+			Online: true, Alias: meta.Alias, Tags: meta.Tags,
 			LastSeen: time.Now().Format(time.RFC3339),
 		})
 	}
@@ -417,12 +440,12 @@ func (w *WebUI) handleClients(rw http.ResponseWriter, r *http.Request) {
 			meta := d.Clients[id]
 			// Only devices the user actually annotated belong in the offline
 			// memory view; otherwise every device ever seen would clutter it.
-			if meta.Alias == "" && meta.Note == "" && len(meta.Tags) == 0 {
+			if meta.Alias == "" && len(meta.Tags) == 0 {
 				continue
 			}
 			out = append(out, webUIClient{
 				ID: id, Hostname: meta.LastHostname, OS: meta.LastOS, Arch: meta.LastArch,
-				Online: false, Alias: meta.Alias, Note: meta.Note, Tags: meta.Tags,
+				Online: false, Alias: meta.Alias, Tags: meta.Tags,
 				LastSeen: meta.LastSeen,
 			})
 		}

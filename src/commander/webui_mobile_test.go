@@ -45,7 +45,7 @@ func TestWebUIIndexBlocksMobileBrowsers(t *testing.T) {
 		t.Fatalf("status %d", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "仅支持桌面浏览器") {
+	if !strings.Contains(body, "requires a desktop browser") {
 		t.Fatalf("mobile browser did not get the desktop-only notice: %s", body)
 	}
 	if strings.Contains(body, "/app.js") || strings.Contains(body, "xterm") {
@@ -98,7 +98,7 @@ func TestWebUISecCHUAMobileBlocks(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36")
 	req.Header.Set("Sec-CH-UA-Mobile", "?1")
-	if rec := serveIndex(t, w, req); !strings.Contains(rec.Body.String(), "仅支持桌面浏览器") {
+	if rec := serveIndex(t, w, req); !strings.Contains(rec.Body.String(), "requires a desktop browser") {
 		t.Fatal("Sec-CH-UA-Mobile must be honoured")
 	}
 }
@@ -108,7 +108,7 @@ func TestWebUIDesktopRequiredRoute(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/desktop-required", nil)
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36")
 	rec := serveIndex(t, w, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "仅支持桌面浏览器") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "requires a desktop browser") {
 		t.Fatalf("desktop-required route: %d %s", rec.Code, rec.Body.String())
 	}
 }

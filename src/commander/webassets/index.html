@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>she11 Commander · WebUI</title>
+<title>she11 Commander - WebUI</title>
 <script>
 /* Desktop-only guard for browsers the server cannot identify by UA, most
    notably iPadOS which reports a Macintosh user agent. Keep this before the
@@ -35,7 +35,7 @@
           <div>she11</div>
         </div>
       </div>
-      <button class="icon-btn" id="collapseNavBtn" title="折叠 / 展开左侧菜单">
+      <button class="icon-btn" id="collapseNavBtn" title="Collapse / expand navigation">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
       </button>
     </div>
@@ -45,32 +45,32 @@
           <button class="nav-item" data-nav="servers">
             <span class="nav-item-left">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01"/></svg>
-              <span class="nav-label">服务器列表</span>
+              <span class="nav-label">Servers</span>
             </span>
             <span class="nav-badge" id="navServerCount">0</span>
           </button>
           <button class="nav-item active" data-nav="clients">
             <span class="nav-item-left">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
-              <span class="nav-label">客户端列表</span>
+              <span class="nav-label">Clients</span>
             </span>
             <span class="nav-badge" id="navClientCount">0</span>
           </button>
           <button class="nav-item" data-nav="settings">
             <span class="nav-item-left">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.42 1.07H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
-              <span class="nav-label">自定义配置</span>
+              <span class="nav-label">Settings</span>
             </span>
           </button>
         </div>
       </div>
       <div id="sidebarQuickFocusWrap">
-        <div class="nav-section-title">已打开的会话</div>
+        <div class="nav-section-title">Open sessions</div>
         <div class="nav-group" id="sidebarOpenClients"></div>
       </div>
     </div>
     <div class="nav-foot">
-      <div class="local-badge" title="仅监听本地回环，无外部暴露、无需登录">
+      <div class="local-badge" title="Loopback only - no external exposure, no login">
         <span class="dot green"></span>
         <span class="nav-foot-text" id="navFootAddr">127.0.0.1:18080</span>
       </div>
@@ -80,8 +80,8 @@
   <div class="main-col">
     <header class="topbar">
       <div class="topbar-actions">
-        <span class="pill green" id="topRelayPill"><span class="dot"></span><span id="topRelayText">—</span></span>
-        <button class="icon-btn" id="themeBtn" title="切换深色 / 浅色主题">
+        <span class="pill green" id="topRelayPill"><span class="dot"></span><span id="topRelayText">-</span></span>
+        <button class="icon-btn" id="themeBtn" title="Toggle dark / light theme">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2"/></svg>
         </button>
       </div>
@@ -91,8 +91,8 @@
     <section class="view" id="view-servers">
       <div class="page-head actions-only">
         <div class="head-actions">
-          <button class="btn" id="probeAllServersBtn">检测服务器状态</button>
-          <button class="btn primary" id="openAddServerBtn">+ 添加中继服务器</button>
+          <button class="btn" id="probeAllServersBtn">Check servers</button>
+          <button class="btn primary" id="openAddServerBtn">+ Add relay</button>
         </div>
       </div>
       <div id="serversContainer"></div>
@@ -102,14 +102,14 @@
     <section class="view active" id="view-clients">
       <div class="page-head actions-only">
         <div class="head-actions">
-          <input class="input" id="clientFilterInput" placeholder="搜索别名 / ID / 主机名 / 标签..." style="width:230px">
+          <input class="input" id="clientFilterInput" placeholder="Search alias / ID / user / host / OS / tag / IP / relay..." style="width:230px">
           <select class="select" id="clientOsFilter">
-            <option value="all">全部平台</option>
+            <option value="all">All platforms</option>
             <option value="windows">Windows</option>
-            <option value="linux">Linux / Termux</option>
-            <option value="online">仅在线</option>
+            <option value="linux">Linux</option>
+            <option value="online">Online only</option>
           </select>
-          <button class="btn" id="refreshClientsBtn">刷新列表</button>
+          <button class="btn" id="refreshClientsBtn">Refresh</button>
         </div>
       </div>
       <div id="clientsContainer"></div>
@@ -118,46 +118,42 @@
     <!-- SETTINGS -->
     <section class="view" id="view-settings">
       <div class="page-head actions-only">
-        <div class="head-actions"><button class="btn" id="refreshSettingsBtn">重新读取配置</button></div>
+        <div class="head-actions"><button class="btn" id="refreshSettingsBtn">Reload config</button></div>
       </div>
       <div class="settings-layout">
         <div class="settings-col">
           <div class="card">
-            <div class="card-title">连接与终端偏好</div>
+            <div class="card-title">Connection and terminal</div>
             <div class="form-grid">
-              <div class="field"><label>默认传输协议</label>
-                <select class="select" id="cfgTransport"><option value="auto">auto (QUIC 优先，TCP 回退)</option><option value="udp">udp (强制 QUIC)</option><option value="tcp">tcp (强制 TLS/TCP)</option></select></div>
-              <div class="field"><label>地址族偏好</label>
+              <div class="field"><label>Default transport</label>
+                <select class="select" id="cfgTransport"><option value="auto">auto (QUIC preferred, TCP fallback)</option><option value="udp">udp (force QUIC)</option><option value="tcp">tcp (force TLS/TCP)</option></select></div>
+              <div class="field"><label>Address family</label>
                 <select class="select" id="cfgIPProto"><option value="auto">auto</option><option value="prefer-ipv4">prefer-ipv4</option><option value="prefer-ipv6">prefer-ipv6</option><option value="ipv4">ipv4</option><option value="ipv6">ipv6</option></select></div>
-              <div class="field"><label>默认 Shell 类型</label>
-                <select class="select" id="cfgShell"><option value="default">default (由客户端自动选最佳)</option><option value="pwsh">pwsh</option><option value="fish">fish</option><option value="zsh">zsh</option><option value="bash">bash</option><option value="cmd">cmd</option><option value="sh">sh</option></select></div>
-              <div class="field"><label>操作超时秒数</label><input class="input mono" type="number" id="cfgTimeout" min="1" max="120"></div>
+              <div class="field"><label>Default shell</label>
+                <select class="select" id="cfgShell"><option value="default">default (client chooses)</option><option value="pwsh">pwsh</option><option value="fish">fish</option><option value="zsh">zsh</option><option value="bash">bash</option><option value="cmd">cmd</option><option value="sh">sh</option></select></div>
+              <div class="field"><label>Operation timeout (s)</label><input class="input mono" type="number" id="cfgTimeout" min="1" max="120"></div>
             </div>
-            <label class="check-line"><input type="checkbox" id="cfgShowOffline"><span>在客户端列表中显示已设置过别名的离线节点</span></label>
+            <label class="check-line"><input type="checkbox" id="cfgShowOffline"><span>Show offline nodes with an alias in the client list</span></label>
           </div>
           <div class="card">
-            <div class="card-title">文件传输默认参数</div>
+            <div class="card-title">File transfer defaults</div>
             <div class="form-grid">
-              <div class="field"><label>传输压缩</label>
+              <div class="field"><label>Compression</label>
                 <select class="select" id="cfgCompress"><option value="zstd">zstd</option><option value="gzip">gzip</option><option value="none">none</option></select></div>
-              <div class="field"><label>zstd 压缩等级</label>
+              <div class="field"><label>zstd level</label>
                 <select class="select" id="cfgZstdLevel"><option value="fastest">fastest</option><option value="default">default</option><option value="better">better</option><option value="best">best</option></select></div>
-              <div class="field"><label>默认限速 B/s</label><input class="input mono" type="number" id="cfgRate" min="0" title="0 表示不限速"></div>
-              <div class="field"><label>空闲超时秒数</label><input class="input mono" type="number" id="cfgIdleTimeout" min="10"></div>
+              <div class="field"><label>Rate limit (B/s)</label><input class="input mono" type="number" id="cfgRate" min="0" title="0 means unlimited"></div>
+              <div class="field"><label>Idle timeout (s)</label><input class="input mono" type="number" id="cfgIdleTimeout" min="10"></div>
             </div>
           </div>
           <div class="card">
-            <div class="card-title">WebUI 偏好</div>
+            <div class="card-title">WebUI preferences</div>
             <div class="form-grid">
-              <div class="field"><label>监听端口</label><input class="input mono" type="number" id="cfgWebPort" min="1" max="65535" title="修改后需重启 --webui 生效"></div>
-              <div class="field"><label>主题</label><select class="select" id="cfgTheme"><option value="dark">dark</option><option value="light">light</option></select></div>
+              <div class="field"><label>Listen port</label><input class="input mono" type="number" id="cfgWebPort" min="1" max="65535" title="Takes effect after restarting --webui"></div>
+              <div class="field"><label>Theme</label><select class="select" id="cfgTheme"><option value="dark">dark</option><option value="light">light</option></select></div>
             </div>
-            <div class="head-actions" style="margin-top:12px"><button class="btn primary" id="saveSettingsBtn">保存设置</button></div>
+            <div class="head-actions" style="margin-top:12px"><button class="btn primary" id="saveSettingsBtn">Save settings</button></div>
           </div>
-        </div>
-        <div class="card settings-preview">
-          <div class="card-title-row"><span class="card-title">实时预览：she11_webui.json</span><span class="pill green">明文本地持久化</span></div>
-          <div class="json-preview" id="jsonLivePreview"></div>
         </div>
       </div>
     </section>
@@ -166,14 +162,14 @@
     <section class="view flush" id="view-focus">
       <div class="focus-header">
         <div class="focus-left">
-          <span class="focus-title" id="focusAliasTitle">—</span>
+          <div class="segmented" id="focusModeSwitch">
+            <button data-fmode="terminal" class="active">Terminal</button>
+            <button data-fmode="files">Files</button>
+          </div>
+          <span class="focus-title" id="focusAliasTitle">-</span>
         </div>
         <div class="focus-right">
-          <div class="segmented" id="focusModeSwitch">
-            <button data-fmode="terminal" class="active">终端</button>
-            <button data-fmode="files">文件</button>
-          </div>
-          <button class="icon-btn" id="toggleFocusDrawerBtn" title="显示/隐藏节点详情与别名编辑">
+          <button class="icon-btn" id="toggleFocusDrawerBtn" title="Show/hide node details and alias editing">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
           </button>
         </div>
@@ -183,12 +179,12 @@
           <div class="focus-pane active" data-fpane="terminal">
             <div class="term-bar term-bar-left">
               <div class="term-actions">
-                <button class="btn primary sm" id="focusNewShellBtn">+ 新建终端</button>
+                <button class="btn primary sm" id="focusNewShellBtn">+ New terminal</button>
                 <select class="select" id="focusShellSelect"></select>
                 <span class="zoom-group">
-                  <button class="btn sm" id="termZoomOut" title="缩小终端字体">−</button>
-                  <input class="input mono zoom-input" id="termZoomInput" value="100" title="终端字体缩放百分比（50–300）">
-                  <button class="btn sm" id="termZoomIn" title="放大终端字体">+</button>
+                  <button class="btn sm" id="termZoomOut" title="Smaller terminal font">−</button>
+                  <input class="input mono zoom-input" id="termZoomInput" value="100" title="Terminal font zoom (50-300)">
+                  <button class="btn sm" id="termZoomIn" title="Larger terminal font">+</button>
                 </span>
               </div>
               <span class="term-sep">|</span>
@@ -196,22 +192,22 @@
             </div>
             <div class="term-surface" id="focusTermSurface">
               <div class="term-empty" id="termEmpty">
-                <div class="empty-title">还没有打开终端</div>
-                <div class="empty-sub">点击左侧「+ 新建终端」或下方按钮建立 PTY 会话</div>
-                <button class="btn primary" id="termConnectBtn">连接终端</button>
+                <div class="empty-title">No terminal open</div>
+                <div class="empty-sub">Click "New terminal" above, or the button below, to start a PTY session.</div>
+                <button class="btn primary" id="termConnectBtn">Connect terminal</button>
               </div>
               <div id="terminalHost"></div>
             </div>
-            <div class="term-footer"><span id="focusTermInfo">未连接</span><span id="focusTermSize">自适应列宽 (auto-fit)</span></div>
+            <div class="term-footer"><span id="focusTermInfo">Disconnected</span><span id="focusTermSize">Auto-fit columns</span></div>
           </div>
           <div class="focus-pane" data-fpane="files">
             <div class="term-bar term-bar-left">
               <div class="term-actions browse-only">
-                <button class="btn primary sm" id="fileNewTabBtn">+ 新建标签页</button>
-                <button class="btn sm" id="fileMkdirBtn">+ 新建文件夹</button>
-                <button class="btn sm" id="filePasteBtn">粘贴到当前位置</button>
-                <button class="btn sm" id="focusUploadBtn">上传到当前位置</button>
-                <label class="paste-opts"><input type="checkbox" id="filePasteOverwrite"> 覆盖已存在</label>
+                <button class="btn primary sm" id="fileNewTabBtn">+ New tab</button>
+                <button class="btn sm" id="fileMkdirBtn">+ New folder</button>
+                <button class="btn sm" id="filePasteBtn">Paste here</button>
+                <button class="btn sm" id="focusUploadBtn">Upload here</button>
+                <label class="paste-opts"><input type="checkbox" id="filePasteOverwrite"> Overwrite existing</label>
                 <input type="file" id="focusFileInput" hidden>
               </div>
               <span class="term-sep">|</span>
@@ -220,50 +216,50 @@
             <div class="files-browse" id="filesBrowse">
               <div class="files-toolbar">
                 <div class="crumbs" id="focusCrumbs"></div>
+                <button class="btn sm" id="fileGoBtn">Go to directory</button>
               </div>
               <div class="files-scroll">
                 <table class="tbl">
-                  <thead><tr><th>名称</th><th>类型</th><th>大小</th><th>权限</th><th>修改时间</th><th>操作</th></tr></thead>
+                  <thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Mode</th><th>Modified</th><th>Actions</th></tr></thead>
                   <tbody id="focusFileRows"></tbody>
                 </table>
               </div>
-              <div class="file-status" id="focusFilePreview">双击文本文件或点 ⚙️ → 编辑即可打开编辑器</div>
+              <div class="file-status" id="focusFilePreview">Double-click a text file, or use the Actions menu to Edit, to open the editor.</div>
             </div>
             <div class="files-editor hidden" id="filesEditor">
               <div class="editor-bar">
                 <div class="term-actions">
-                  <button class="btn primary sm" id="edSaveBtn" disabled>保存</button>
-                  <button class="btn sm" id="edReloadBtn">重新载入</button>
+                  <button class="btn primary sm" id="edSaveBtn" disabled>Save</button>
+                  <button class="btn sm" id="edReloadBtn">Reload</button>
                 </div>
                 <span class="term-sep">|</span>
                 <span class="ed-path mono" id="edPath"></span>
                 <span class="ed-dirty" id="edDirty"></span>
                 <span class="term-sep">|</span>
-                <label class="ed-field">语言 <select class="select sm" id="edLang"></select></label>
+                <label class="ed-field">Language <select class="select sm" id="edLang"></select></label>
                 <span class="ed-meta mono" id="edMeta"></span>
                 <div class="ed-pager">
-                  <button class="btn sm" id="edPrev" title="上一页">◀</button>
+                  <button class="btn sm" id="edPrev" title="Previous page">◀</button>
                   <span class="ed-page mono" id="edPageInfo">1 / 1</span>
-                  <button class="btn sm" id="edNext" title="下一页">▶</button>
+                  <button class="btn sm" id="edNext" title="Next page">▶</button>
                 </div>
               </div>
               <div class="editor-host" id="editorHost"></div>
-              <div class="editor-status"><span id="editorStatus">就绪</span><span class="mono" id="editorLines"></span></div>
+              <div class="editor-status"><span id="editorStatus">Ready</span><span class="mono" id="editorLines"></span></div>
             </div>
           </div>
         </div>
         <aside class="focus-drawer" id="focusDrawer">
           <div>
-            <div class="card-title">节点别名与备注 (存 JSON)</div>
+            <div class="card-title">Node alias and tags (stored as JSON)</div>
             <div class="drawer-form">
-              <div class="field"><label>别名 (alias)</label><input class="input" id="drawerAliasInput" placeholder="例如：香港跳板机"></div>
-              <div class="field"><label>标签 (逗号分隔)</label><input class="input mono" id="drawerTagsInput" placeholder="prod, hk"></div>
-              <div class="field"><label>备注 (note)</label><textarea class="input" id="drawerNoteInput" rows="2"></textarea></div>
-              <button class="btn primary sm" id="saveDrawerMetaBtn">保存节点信息</button>
+              <div class="field"><label>Alias</label><input class="input" id="drawerAliasInput" placeholder="e.g. HK jump host"></div>
+              <div class="field"><label>Tags (comma separated)</label><input class="input mono" id="drawerTagsInput" placeholder="prod, hk"></div>
+              <button class="btn primary sm" id="saveDrawerMetaBtn">Save node info</button>
             </div>
           </div>
-          <div class="drawer-section"><div class="card-title">实时元数据</div><div class="kv" id="drawerMetaKV"></div></div>
-          <div class="drawer-section"><div class="card-title">可用能力 (caps[])</div><div id="drawerCaps" class="caps"></div></div>
+          <div class="drawer-section"><div class="card-title">Live metadata</div><div class="kv" id="drawerMetaKV"></div></div>
+          <div class="drawer-section"><div class="card-title">Capabilities (caps[])</div><div id="drawerCaps" class="caps"></div></div>
         </aside>
       </div>
     </section>
@@ -272,12 +268,40 @@
 
 <div class="modal-bg" id="serverModal">
   <div class="modal">
-    <div class="modal-head"><strong id="serverModalTitle">添加中继服务器</strong><button class="icon-btn" id="closeServerModalBtn">×</button></div>
-    <div class="field"><label>中继名称 (name)</label><input class="input" id="srvNameInput" placeholder="例如：relay-hk-01"></div>
-    <div class="field"><label>Commander 平面地址 (host:port)</label><input class="input mono" id="srvAddrInput" placeholder="例如：hk.example.com:2079"></div>
-    <div class="field"><label>Commander 密码 (password)</label><input class="input mono" type="password" id="srvPassInput" placeholder="留空表示保持原密码"></div>
-    <div class="field"><label>启用</label><select class="select" id="srvEnabledInput"><option value="1">是</option><option value="0">否</option></select></div>
-    <div class="modal-actions"><button class="btn" id="cancelServerModalBtn">取消</button><button class="btn primary" id="saveServerBtn">保存并测试连接</button></div>
+    <div class="modal-head"><strong id="serverModalTitle">Add server</strong><button class="icon-btn" id="closeServerModalBtn">×</button></div>
+    <div class="field"><label>Server alias</label><input class="input" id="srvNameInput" placeholder="e.g. Hong Kong 1"></div>
+    <div class="field"><label>Address:port</label><input class="input mono" id="srvAddrInput" placeholder="e.g. relay.example.com:3000"></div>
+    <div class="field"><label>Transport</label>
+      <select class="select" id="srvTransportInput"><option value="">Inherit (global)</option><option value="auto">auto</option><option value="udp">udp</option><option value="tcp">tcp</option></select></div>
+    <div class="field"><label>Server password</label><input class="input mono" type="password" id="srvPassInput" placeholder="Leave blank to keep the current password"></div>
+    <div class="modal-actions"><button class="btn" id="cancelServerModalBtn">Cancel</button><button class="btn primary" id="saveServerBtn">Save</button></div>
+  </div>
+</div>
+
+<div class="modal-bg" id="dirModal">
+  <div class="modal">
+    <div class="modal-head"><strong>Go to directory</strong><button class="icon-btn" id="closeDirModalBtn">×</button></div>
+    <div class="field"><label>Directory path</label><input class="input mono" id="dirModalInput" placeholder="/home/user" autocomplete="off" spellcheck="false"></div>
+    <div class="modal-hint">Absolute paths are used as-is. Relative paths are resolved against the current directory. This is a filesystem path, not a shell, so ~ and variables are not expanded.</div>
+    <div class="modal-actions"><button class="btn" id="cancelDirModalBtn">Cancel</button><button class="btn primary" id="confirmDirBtn">Go</button></div>
+  </div>
+</div>
+
+<div class="modal-bg" id="inputModal">
+  <div class="modal">
+    <div class="modal-head"><strong id="inputModalTitle">Input</strong><button class="icon-btn" id="closeInputModalBtn">×</button></div>
+    <div class="field"><label id="inputModalLabel">Value</label><input class="input" id="inputModalInput" autocomplete="off" spellcheck="false"></div>
+    <div class="modal-hint" id="inputModalHint"></div>
+    <div class="modal-actions"><button class="btn" id="cancelInputModalBtn">Cancel</button><button class="btn primary" id="confirmInputBtn">OK</button></div>
+  </div>
+</div>
+
+<div class="modal-bg" id="aliasModal">
+  <div class="modal">
+    <div class="modal-head"><strong>Client alias</strong><button class="icon-btn" id="closeAliasModalBtn">×</button></div>
+    <div class="field"><label>Alias</label><input class="input" id="aliasModalInput" placeholder="Leave blank to clear" autocomplete="off" spellcheck="false"></div>
+    <div class="modal-hint" id="aliasModalHint"></div>
+    <div class="modal-actions"><button class="btn" id="cancelAliasModalBtn">Cancel</button><button class="btn primary" id="confirmAliasBtn">Save</button></div>
   </div>
 </div>
 

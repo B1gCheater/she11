@@ -154,7 +154,7 @@ func TestLooksLikeBinaryFile(t *testing.T) {
 		want bool
 	}{
 		{"ascii", "hello\nworld\n", false},
-		{"utf8", "你好，世界\n", false},
+		{"utf8", "你好 世界\n", false},
 		{"nul", "abc\x00def", true},
 		{"invalid-utf8", "abc\xff\xfe", true},
 	}

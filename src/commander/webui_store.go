@@ -65,12 +65,17 @@ type WebUIServer struct {
 	Name     string `json:"name"`
 	Addr     string `json:"addr"`
 	Password string `json:"password"`
-	Enabled  bool   `json:"enabled"`
+	// Transport overrides the global default for this relay: "auto", "udp",
+	// "tcp", or empty to inherit general.transport.
+	Transport string `json:"transport,omitempty"`
+	Enabled   bool   `json:"enabled"`
 }
 
 type WebUIClientMeta struct {
-	Alias        string   `json:"alias"`
-	Note         string   `json:"note"`
+	Alias string `json:"alias"`
+	// Note is legacy: the WebUI no longer shows or edits it, but the field is
+	// kept so older she11_webui.json files round-trip without data loss.
+	Note         string   `json:"note,omitempty"`
 	Tags         []string `json:"tags"`
 	LastHostname string   `json:"last_hostname"`
 	LastOS       string   `json:"last_os"`
@@ -84,6 +89,7 @@ type WebUIServerDTO struct {
 	Name        string `json:"name"`
 	Addr        string `json:"addr"`
 	HasPassword bool   `json:"has_password"`
+	Transport   string `json:"transport,omitempty"`
 	Enabled     bool   `json:"enabled"`
 }
 
@@ -191,6 +197,11 @@ func normalizeWebUIData(d WebUIData) WebUIData {
 		if d.Servers[i].ID == "" {
 			d.Servers[i].ID = fmt.Sprintf("srv-%d", i+1)
 		}
+		switch d.Servers[i].Transport {
+		case "", "auto", "udp", "tcp":
+		default:
+			d.Servers[i].Transport = ""
+		}
 	}
 	return d
 }
@@ -249,7 +260,7 @@ func (s *WebUIStore) ServerDTOs() []WebUIServerDTO {
 	for _, srv := range d.Servers {
 		out = append(out, WebUIServerDTO{
 			ID: srv.ID, Name: srv.Name, Addr: srv.Addr,
-			HasPassword: srv.Password != "", Enabled: srv.Enabled,
+			HasPassword: srv.Password != "", Transport: srv.Transport, Enabled: srv.Enabled,
 		})
 	}
 	return out
@@ -263,7 +274,7 @@ func (s *WebUIStore) EnabledServers() []ServerConf {
 		if !srv.Enabled {
 			continue
 		}
-		out = append(out, ServerConf{Name: srv.Name, Addr: srv.Addr, Password: srv.Password})
+		out = append(out, ServerConf{Name: srv.Name, Addr: srv.Addr, Password: srv.Password, Transport: srv.Transport})
 	}
 	return out
 }
@@ -343,6 +354,7 @@ func (s *WebUIStore) UpdateServer(id string, patch WebUIServer) error {
 			if patch.Password != "" {
 				d.Servers[i].Password = patch.Password
 			}
+			d.Servers[i].Transport = patch.Transport
 			d.Servers[i].Enabled = patch.Enabled
 			return nil
 		}
@@ -373,9 +385,9 @@ func (s *WebUIStore) DeleteServer(id string) error {
 func (s *WebUIStore) SetClientMeta(id string, meta WebUIClientMeta) error {
 	return s.mutate(func(d *WebUIData) error {
 		old := d.Clients[id]
-		if meta.Alias != "" {
-			old.Alias = meta.Alias
-		}
+		// Alias is a patch field: an empty value clears it. Nothing else in
+		// the server touches Alias (TouchClients only updates last-seen data).
+		old.Alias = meta.Alias
 		if meta.Note != "" {
 			old.Note = meta.Note
 		}

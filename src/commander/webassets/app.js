@@ -1,4 +1,4 @@
-/* she11 Commander WebUI — vanilla JS, no build step. */
+/* she11 Commander WebUI - vanilla JS, no build step. */
 (function () {
   'use strict';
   const $ = (s, root) => (root || document).querySelector(s);
@@ -62,7 +62,7 @@
     return i >= 0 ? s.slice(i + 1) : s;
   }
   function fmtBytes(n) {
-    if (!n && n !== 0) return '—';
+    if (!n && n !== 0) return '-';
     const u = ['B', 'KB', 'MB', 'GB', 'TB'];
     let i = 0;
     while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
@@ -72,7 +72,7 @@
   function displayName(c) { return c ? (c.alias || c.id) : ''; }
 
   /* ---------- navigation ---------- */
-  const titles = { servers: '服务器列表', clients: '客户端列表', settings: '自定义配置', focus: '专注工作区' };
+  const titles = { servers: 'Servers', clients: 'Clients', settings: 'Settings', focus: 'Focus' };
   function goView(v) {
     view = v;
     $$('.view').forEach((x) => x.classList.remove('active'));
@@ -103,49 +103,64 @@
   function renderServers() {
     const box = $('#serversContainer');
     if (!state.servers.length) {
-      box.innerHTML = `<div class="empty-state"><div class="empty-title">还没有配置中继服务器</div>
-        <div class="empty-sub">WebUI 使用独立的 she11_webui.json，不会读取 commander 的 TOML。</div>
-        <button class="btn primary" id="emptyAddBtn">+ 手动添加中继服务器</button></div>`;
+      box.innerHTML = `<div class="empty-state"><div class="empty-title">No relays configured</div>
+        <div class="empty-sub">The WebUI keeps its own she11_webui.json and never reads the commander TOML.</div>
+        <button class="btn primary" id="emptyAddBtn">+ Add a relay manually</button></div>`;
       $('#emptyAddBtn').onclick = () => openServerModal(null);
       return;
     }
     box.innerHTML = `<div class="table-card"><table class="tbl"><thead><tr>
-      <th>名称</th><th>地址</th><th>密码</th><th>状态</th><th>连接数</th><th>传输</th><th>启用</th><th>操作</th>
+      <th>Name</th><th>Address</th><th>Password</th><th>Status</th><th>Clients</th><th>Transport</th><th>Enabled</th><th>Actions</th>
       </tr></thead><tbody>${state.servers.map((s) => `
         <tr>
           <td><b>${esc(s.name)}</b><div class="row-sub">${esc(s.id)}</div></td>
           <td class="mono">${esc(s.addr)}</td>
-          <td>${s.has_password ? '<span class="tag ok">已设置</span>' : '<span class="tag warn">未设置</span>'}</td>
-          <td><span class="status ${s.enabled ? '' : 'off'}"><span class="dot"></span>${s.enabled ? '启用' : '禁用'}</span></td>
-          <td class="mono" data-probe="${esc(s.id)}">—</td>
-          <td class="mono" data-proto="${esc(s.id)}">${esc(state.general.transport || 'auto')}</td>
+          <td>${s.has_password ? '<span class="tag ok">Set</span>' : '<span class="tag warn">Not set</span>'}</td>
+          <td><span class="status ${s.enabled ? '' : 'off'}"><span class="dot"></span>${s.enabled ? 'Enabled' : 'Disabled'}</span></td>
+          <td class="mono" data-probe="${esc(s.id)}">-</td>
+          <td class="mono" data-proto="${esc(s.id)}" title="${s.transport ? 'Per-server override' : 'Inherited from global'}">${esc(s.transport || state.general.transport || 'auto')}</td>
           <td><input type="checkbox" data-en="${esc(s.id)}" ${s.enabled ? 'checked' : ''}></td>
           <td><div class="row-actions">
-            <button class="btn sm" data-edit="${esc(s.id)}">编辑</button>
-            <button class="btn danger sm" data-del="${esc(s.id)}">删除</button>
+            <button class="btn sm" data-probeone="${esc(s.id)}">Check</button>
+            <button class="btn sm" data-edit="${esc(s.id)}">Edit</button>
+            <button class="btn danger sm" data-del="${esc(s.id)}">Delete</button>
           </div></td>
         </tr>`).join('')}</tbody></table></div>`;
     $$('[data-en]').forEach((el) => (el.onchange = async () => {
       const s = state.servers.find((x) => x.id === el.dataset.en);
-      try { await put('/api/servers/' + el.dataset.en, { name: s.name, addr: s.addr, enabled: el.checked }); await loadState(); }
+      try { await put('/api/servers/' + el.dataset.en, { name: s.name, addr: s.addr, transport: s.transport || '', enabled: el.checked }); await loadState(); }
       catch (e) { toast(e.message, 'err'); }
+    }));
+    $$('[data-probeone]').forEach((el) => (el.onclick = async () => {
+      const id = el.dataset.probeone;
+      const label = el.textContent;
+      el.disabled = true;
+      el.textContent = 'Checking...';
+      try {
+        const r = await post('/api/servers/probe?id=' + encodeURIComponent(id));
+        const row = (r.servers || [])[0];
+        if (row) applyProbeRow(row);
+        const ok = row && row.status === 'ok';
+        toast(ok ? `Server reachable - ${row.clients} client(s)` : (row ? `Server unreachable: ${row.status}` : 'Check failed'), ok ? 'ok' : 'err');
+      } catch (e) { toast('Check failed: ' + e.message, 'err'); }
+      finally { el.disabled = false; el.textContent = label; }
     }));
     $$('[data-edit]').forEach((el) => (el.onclick = () => openServerModal(state.servers.find((x) => x.id === el.dataset.edit))));
     $$('[data-del]').forEach((el) => (el.onclick = async () => {
-      if (!confirm('确认删除这个中继？')) return;
-      try { await api('/api/servers/' + el.dataset.del, { method: 'DELETE' }); await loadState(); toast('已删除', 'ok'); }
+      if (!confirm('Delete this server?')) return;
+      try { await api('/api/servers/' + el.dataset.del, { method: 'DELETE' }); await loadState(); toast('Deleted', 'ok'); }
       catch (e) { toast(e.message, 'err'); }
     }));
   }
 
   function openServerModal(srv) {
     editingServerID = srv ? srv.id : null;
-    $('#serverModalTitle').textContent = srv ? '编辑中继服务器' : '添加中继服务器';
+    $('#serverModalTitle').textContent = srv ? 'Edit server' : 'Add server';
     $('#srvNameInput').value = srv ? srv.name : '';
     $('#srvAddrInput').value = srv ? srv.addr : '';
+    $('#srvTransportInput').value = srv && srv.transport ? srv.transport : '';
     $('#srvPassInput').value = '';
-    $('#srvPassInput').placeholder = srv && srv.has_password ? '留空表示保持原密码' : '填入 [[auth.commander]] 密码';
-    $('#srvEnabledInput').value = srv && !srv.enabled ? '0' : '1';
+    $('#srvPassInput').placeholder = srv && srv.has_password ? 'Leave blank to keep the current password' : 'Enter server password';
     $('#serverModal').classList.add('open');
   }
   function closeServerModal() { $('#serverModal').classList.remove('open'); }
@@ -154,35 +169,39 @@
   $('#cancelServerModalBtn').onclick = closeServerModal;
   $('#serverModal').onclick = (e) => { if (e.target === $('#serverModal')) closeServerModal(); };
   $('#saveServerBtn').onclick = async () => {
+    // The enable checkbox lives in the table, not this dialog, so editing
+    // keeps the current state and a new server starts enabled.
+    const current = editingServerID ? state.servers.find((x) => x.id === editingServerID) : null;
     const body = {
       name: $('#srvNameInput').value.trim(),
       addr: $('#srvAddrInput').value.trim(),
+      transport: $('#srvTransportInput').value || '',
       password: $('#srvPassInput').value,
-      enabled: $('#srvEnabledInput').value === '1',
+      enabled: current ? current.enabled : true,
     };
-    if (!body.name || !body.addr) { toast('名称和地址必填', 'err'); return; }
+    if (!body.name || !body.addr) { toast('Alias and address are required', 'err'); return; }
     try {
       if (editingServerID) await put('/api/servers/' + editingServerID, body);
       else await post('/api/servers', body);
-      closeServerModal(); await loadState(); toast('已保存', 'ok');
-      $('#probeAllServersBtn').click();
+      closeServerModal(); await loadState(); toast('Saved', 'ok');
     } catch (e) { toast(e.message, 'err'); }
   };
+  function applyProbeRow(row) {
+    const s = state.servers.find((x) => x.name === row.name || x.addr === row.addr);
+    if (!s) return;
+    const cell = document.querySelector(`[data-probe="${s.id}"]`);
+    if (cell) cell.innerHTML = `<span class="tag ${row.status === 'ok' ? 'ok' : 'warn'}">${esc(row.status)}</span> ${row.clients}`;
+    const protoCell = document.querySelector(`[data-proto="${s.id}"]`);
+    if (protoCell) protoCell.textContent = esc(row.protocol || 'auto');
+  }
   $('#probeAllServersBtn').onclick = async () => {
     try {
       const r = await post('/api/servers/probe');
       probeRows = r.servers || [];
-      probeRows.forEach((row) => {
-        const s = state.servers.find((x) => x.name === row.name || x.addr === row.addr);
-        if (!s) return;
-        const cell = document.querySelector(`[data-probe="${s.id}"]`);
-        if (cell) cell.innerHTML = `<span class="tag ${row.status === 'ok' ? 'ok' : 'warn'}">${esc(row.status)}</span> ${row.clients}`;
-        const protoCell = document.querySelector(`[data-proto="${s.id}"]`);
-        if (protoCell) protoCell.textContent = esc(row.protocol || 'auto');
-      });
-      $('#topRelayText').textContent = `${r.reachable}/${r.total} 中继在线`;
+      probeRows.forEach(applyProbeRow);
+      $('#topRelayText').textContent = `${r.reachable}/${r.total} relays online`;
       $('#topRelayPill').className = 'pill ' + (r.reachable ? 'green' : 'red');
-      toast(`探测完成：${r.reachable}/${r.total} 可达`, r.reachable ? 'ok' : 'err');
+      toast(`Probe finished: ${r.reachable}/${r.total} reachable`, r.reachable ? 'ok' : 'err');
     } catch (e) { toast(e.message, 'err'); }
   };
 
@@ -195,48 +214,120 @@
       renderClients(); renderQuickFocus();
     } catch (e) { toast(e.message, 'err'); }
   }
+  // Every field the roster shows, plus the full Windows DOMAIN\user form.
+  // Matching is case-insensitive substring on each field independently.
+  function clientSearchFields(c) {
+    return [
+      c.alias, c.id, c.username, shortUser(c.username), c.hostname,
+      c.os, c.arch, [c.os, c.arch].filter(Boolean).join('/'),
+      c.observed_addr, c.via, (c.tags || []).join(' '),
+    ];
+  }
   function filteredClients() {
-    const q = ($('#clientFilterInput').value || '').toLowerCase();
+    const q = ($('#clientFilterInput').value || '').trim().toLowerCase();
     const os = $('#clientOsFilter').value;
     return clients.filter((c) => {
       if (os === 'online' && !c.online) return false;
       if (os === 'windows' && !(c.os || '').includes('windows')) return false;
       if (os === 'linux' && (c.os || '').includes('windows')) return false;
       if (!q) return true;
-      return [c.alias, c.id, c.hostname, c.observed_addr, (c.tags || []).join(' ')].some((v) => (v || '').toLowerCase().includes(q));
+      return clientSearchFields(c).some((v) => (v || '').toLowerCase().includes(q));
     });
   }
   function renderClients() {
     const rows = filteredClients();
     $('#clientsContainer').innerHTML = rows.length ? `<div class="table-card"><table class="tbl"><thead><tr>
-      <th>别名 / ID</th><th>主机名</th><th>系统</th><th>用户</th><th>IP</th><th>中继</th><th>状态</th><th>操作</th>
+      <th>Alias / ID</th><th>Hostname</th><th>OS</th><th>User</th><th>IP</th><th>Relay</th><th>Status</th><th>Actions</th>
       </tr></thead><tbody>${rows.map((c) => `
         <tr>
           <td><button class="alias-btn" data-alias="${esc(c.id)}">${esc(c.alias || c.id)}</button>
             ${c.alias ? `<div class="row-sub">${esc(c.id)}</div>` : ''}</td>
-          <td>${esc(c.hostname || '—')}</td>
-          <td class="mono">${esc([c.os, c.arch].filter(Boolean).join('/') || '—')}</td>
-          <td class="mono">${esc(shortUser(c.username) || '—')}</td>
-          <td class="mono">${esc(c.observed_addr || '—')}</td>
-          <td><span class="tag">${esc(c.via || '—')}</span></td>
-          <td><span class="status ${c.online ? '' : 'off'}"><span class="dot"></span>${c.online ? '在线' : '已记录'}</span></td>
+          <td>${esc(c.hostname || '-')}</td>
+          <td class="mono">${esc([c.os, c.arch].filter(Boolean).join('/') || '-')}</td>
+          <td class="mono">${esc(shortUser(c.username) || '-')}</td>
+          <td class="mono">${esc(c.observed_addr || '-')}</td>
+          <td><span class="tag">${esc(c.via || '-')}</span></td>
+          <td><span class="status ${c.online ? '' : 'off'}"><span class="dot"></span>${c.online ? 'Online' : 'Remembered'}</span></td>
           <td><div class="row-actions">
-            <button class="btn primary sm" data-focus="${esc(c.id)}" ${c.online ? '' : 'disabled'}>打开会话</button>
+            <button class="btn primary sm" data-focus="${esc(c.id)}" ${c.online ? '' : 'disabled'}>Open session</button>
           </div></td>
         </tr>`).join('')}</tbody></table></div>`
-      : `<div class="empty-state"><div class="empty-title">没有匹配的客户端</div><div class="empty-sub">先在「服务器列表」添加中继，或清空搜索条件。</div></div>`;
+      : `<div class="empty-state"><div class="empty-title">No matching clients</div><div class="empty-sub">Add a relay in Servers first, or clear the filters.</div></div>`;
     $$('[data-focus]').forEach((el) => (el.onclick = () => openFocus(el.dataset.focus)));
-    $$('[data-alias]').forEach((el) => (el.onclick = () => renameClient(el.dataset.alias)));
+    $$('[data-alias]').forEach((el) => (el.onclick = () => openAliasModal(el.dataset.alias)));
   }
   $('#clientFilterInput').oninput = renderClients;
   $('#clientOsFilter').onchange = renderClients;
   $('#refreshClientsBtn').onclick = () => loadClients();
-  function renameClient(id) {
-    const c = clientByID(id) || {};
-    const next = prompt('设置别名（留空清除）：', c.alias || '');
-    if (next === null) return;
-    put('/api/clients/' + id + '/meta', { alias: next }).then(() => { loadState(); loadClients(); toast('别名已保存', 'ok'); }).catch((e) => toast(e.message, 'err'));
+  // One reusable in-app input dialog. Resolves with the trimmed value, or
+  // null when cancelled. Keeps the native file picker elsewhere untouched.
+  let inputModalResolve = null;
+  function closeInputModal(value) {
+    $('#inputModal').classList.remove('open');
+    const resolve = inputModalResolve;
+    inputModalResolve = null;
+    if (resolve) resolve(value);
   }
+  function askInput(opts) {
+    const o = opts || {};
+    return new Promise((resolve) => {
+      if (inputModalResolve) closeInputModal(null);
+      inputModalResolve = resolve;
+      $('#inputModalTitle').textContent = o.title || 'Input';
+      $('#inputModalLabel').textContent = o.label || 'Value';
+      const hint = o.hint || '';
+      $('#inputModalHint').textContent = hint;
+      $('#inputModalHint').style.display = hint ? '' : 'none';
+      $('#inputModalInput').value = o.value || '';
+      $('#inputModalInput').placeholder = o.placeholder || '';
+      $('#confirmInputBtn').textContent = o.confirmText || 'OK';
+      $('#inputModal').classList.add('open');
+      setTimeout(() => { const i = $('#inputModalInput'); i.focus(); i.select(); }, 0);
+    });
+  }
+  $('#closeInputModalBtn').onclick = () => closeInputModal(null);
+  $('#cancelInputModalBtn').onclick = () => closeInputModal(null);
+  $('#inputModal').onclick = (e) => { if (e.target === $('#inputModal')) closeInputModal(null); };
+  $('#confirmInputBtn').onclick = () => {
+    const v = $('#inputModalInput').value.trim();
+    if (!v) { toast('A value is required', 'err'); return; }
+    closeInputModal(v);
+  };
+  $('#inputModalInput').onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); $('#confirmInputBtn').click(); }
+    if (e.key === 'Escape') { e.preventDefault(); closeInputModal(null); }
+  };
+
+  let editingAliasID = '';
+  function openAliasModal(id) {
+    const c = clientByID(id) || { id };
+    editingAliasID = id;
+    $('#aliasModalInput').value = c.alias || '';
+    const osArch = [c.os, c.arch].filter(Boolean).join('/') || '-';
+    $('#aliasModalHint').textContent =
+      `ID:${id} Username:${shortUser(c.username) || '-'} Hostname:${c.hostname || '-'} OS:${osArch}` +
+      '\nLeave blank to remove the alias.';
+    $('#aliasModal').classList.add('open');
+    setTimeout(() => { const i = $('#aliasModalInput'); i.focus(); i.select(); }, 0);
+  }
+  function closeAliasModal() { $('#aliasModal').classList.remove('open'); }
+  function confirmAliasModal() {
+    const id = editingAliasID;
+    if (!id) return;
+    const next = $('#aliasModalInput').value.trim();
+    closeAliasModal();
+    put('/api/clients/' + id + '/meta', { alias: next })
+      .then(() => { loadState(); loadClients(); toast('Alias saved', 'ok'); })
+      .catch((e) => toast(e.message, 'err'));
+  }
+  $('#closeAliasModalBtn').onclick = closeAliasModal;
+  $('#cancelAliasModalBtn').onclick = closeAliasModal;
+  $('#confirmAliasBtn').onclick = confirmAliasModal;
+  $('#aliasModal').onclick = (e) => { if (e.target === $('#aliasModal')) closeAliasModal(); };
+  $('#aliasModalInput').onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); confirmAliasModal(); }
+    if (e.key === 'Escape') { e.preventDefault(); closeAliasModal(); }
+  };
 
   /* ---------- quick focus / open tabs ---------- */
   function renderQuickFocus() {
@@ -245,7 +336,7 @@
       return `<button class="nav-item ${focusID === id && view === 'focus' ? 'active' : ''}" data-qf="${esc(id)}">
         <span class="nav-item-left"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
         <span class="nav-label">${esc(c ? displayName(c) : id)}</span></span>
-        <span class="nav-close" data-qclose="${esc(id)}" title="关闭该会话">×</span></button>`;
+        <span class="nav-close" data-qclose="${esc(id)}" title="Close this session">×</span></button>`;
     }).join('');
     $$('[data-qf]').forEach((el) => (el.onclick = () => openFocus(el.dataset.qf)));
     $$('[data-qclose]').forEach((el) => (el.onclick = (ev) => {
@@ -263,7 +354,7 @@
   /* ---------- focus page ---------- */
   function openFocus(id) {
     const c = clientByID(id);
-    if (!c || !c.online) { toast('该客户端不在线', 'err'); return; }
+    if (!c || !c.online) { toast('Client is offline', 'err'); return; }
     focusID = id;
     if (!openClientIds.includes(id)) openClientIds.push(id);
     $('#focusAliasTitle').textContent = displayName(c);
@@ -290,26 +381,24 @@
   function renderDrawer(c) {
     $('#drawerAliasInput').value = c.alias || '';
     $('#drawerTagsInput').value = (c.tags || []).join(', ');
-    $('#drawerNoteInput').value = c.note || '';
     $('#saveDrawerMetaBtn').onclick = async () => {
       try {
         await put('/api/clients/' + c.id + '/meta', {
           alias: $('#drawerAliasInput').value.trim(),
           tags: $('#drawerTagsInput').value.split(',').map((x) => x.trim()).filter(Boolean),
-          note: $('#drawerNoteInput').value.trim(),
         });
         await loadState(); await loadClients();
         const nc = clientByID(c.id); if (nc) { $('#focusAliasTitle').textContent = displayName(nc); renderDrawer(nc); }
-        toast('节点信息已保存', 'ok');
+        toast('Node info saved', 'ok');
       } catch (e) { toast(e.message, 'err'); }
     };
     const kv = [
-      ['ID', c.id], ['主机名', c.hostname || '—'], ['系统', [c.os, c.arch].filter(Boolean).join('/') || '—'],
-      ['用户', c.username || '—'], ['地址', c.observed_addr || '—'], ['中继', c.via || '—'],
-      ['会话', (c.active_sessions || 0) + ' / ' + (c.max_shell || '∞')], ['最近', c.last_seen || '—'],
+      ['ID', c.id], ['Hostname', c.hostname || '-'], ['OS', [c.os, c.arch].filter(Boolean).join('/') || '-'],
+      ['User', c.username || '-'], ['Address', c.observed_addr || '-'], ['Relay', c.via || '-'],
+      ['Sessions', (c.active_sessions || 0) + ' / ' + (c.max_shell || '∞')], ['Last seen', c.last_seen || '-'],
     ];
     $('#drawerMetaKV').innerHTML = kv.map(([k, v]) => `<span class="k">${esc(k)}</span><span class="v">${esc(v)}</span>`).join('');
-    $('#drawerCaps').innerHTML = (c.caps || []).map((x) => `<span class="tag ok">${esc(x)}</span>`).join('') || '<span class="tag">无</span>';
+    $('#drawerCaps').innerHTML = (c.caps || []).map((x) => `<span class="tag ok">${esc(x)}</span>`).join('') || '<span class="tag">None</span>';
   }
   $('#toggleFocusDrawerBtn').onclick = () => $('#focusDrawer').classList.toggle('hidden');
 
@@ -342,7 +431,7 @@
     el.className = 'term-instance';
     $('#terminalHost').appendChild(el);
     const T = window.Terminal || (window.xterm && window.xterm.Terminal);
-    if (!T) { toast('xterm.js 加载失败', 'err'); return null; }
+    if (!T) { toast('xterm.js failed to load', 'err'); return null; }
     const inheritPct = (termSessions.get(activeTermKey) || {}).fontPct || 100;
     const term = new T({
       fontFamily: 'JetBrains Mono, Cascadia Code, Consolas, monospace', fontSize: termFontPx(inheritPct),
@@ -375,7 +464,7 @@
     sess.ws = ws;
     ws.onopen = () => {
       if (sess.disposed) return;
-      $('#focusTermInfo').textContent = `${sess.cid} · ${sess.shell || 'default'} · ${cols}×${rows}`;
+      $('#focusTermInfo').textContent = `${sess.cid} | ${sess.shell || 'default'} | ${cols}×${rows}`;
       sess.term.focus();
       sendResize(sess);
     };
@@ -383,7 +472,7 @@
       if (sess.disposed) return;
       if (typeof ev.data === 'string') {
         let m = {}; try { m = JSON.parse(ev.data); } catch (_) {}
-        if (m.type === 'exit') { sess.term.write(`\r\n\x1b[33m会话结束 · exit ${m.code}\x1b[0m\r\n`); $('#focusTermInfo').textContent = `会话结束 · exit ${m.code}`; }
+        if (m.type === 'exit') { sess.term.write(`\r\n\x1b[33mSession ended - exit ${m.code}\x1b[0m\r\n`); $('#focusTermInfo').textContent = `Session ended - exit ${m.code}`; }
         return;
       }
       sess.term.write(ev.data instanceof ArrayBuffer ? new Uint8Array(ev.data) : new Uint8Array(ev.data));
@@ -391,14 +480,14 @@
     ws.onclose = (ev) => {
       // A close we initiated is not a failure: stay silent.
       if (sess.disposed || sess.closedByUser) return;
-      const why = ev.reason ? `：${ev.reason}` : '';
-      sess.term.write(`\r\n\x1b[31m连接已关闭${esc(why)}\x1b[0m\r\n`);
-      if ($('#focusTermInfo')) $('#focusTermInfo').textContent = '连接已关闭' + why;
+      const why = ev.reason ? `: ${ev.reason}` : '';
+      sess.term.write(`\r\n\x1b[31mConnection closed${esc(why)}\x1b[0m\r\n`);
+      if ($('#focusTermInfo')) $('#focusTermInfo').textContent = 'Connection closed' + why;
     };
     ws.onerror = () => {
       if (sess.disposed || sess.closedByUser) return;
-      sess.term.write('\r\n\x1b[31mWebSocket 连接失败\x1b[0m\r\n');
-      toast('终端连接失败', 'err');
+      sess.term.write('\r\n\x1b[31mWebSocket connection failed\x1b[0m\r\n');
+      toast('Terminal connection failed', 'err');
     };
   }
 
@@ -408,7 +497,7 @@
     if (sess.ws && sess.ws.readyState === WebSocket.OPEN) {
       sess.ws.send(JSON.stringify({ type: 'resize', cols: sess.term.cols, rows: sess.term.rows }));
       $('#focusTermSize').textContent = `${sess.term.cols}×${sess.term.rows}`;
-      $('#focusTermInfo').textContent = `${sess.cid} · ${sess.shell || 'default'} · ${sess.term.cols}×${sess.term.rows}`;
+      $('#focusTermInfo').textContent = `${sess.cid} | ${sess.shell || 'default'} | ${sess.term.cols}×${sess.term.rows}`;
     }
   }
   function currentTerm() { return termSessions.get(activeTermKey); }
@@ -462,14 +551,14 @@
       activeTermKey = '';
       const list = [...termSessions.values()].filter((s) => s.cid === focusID);
       if (list.length) activateTermSession(list[list.length - 1].key);
-      else { $('#termEmpty').style.display = ''; $('#focusTermInfo').textContent = '未连接'; syncZoomInput(); }
+      else { $('#termEmpty').style.display = ''; $('#focusTermInfo').textContent = 'Disconnected'; syncZoomInput(); }
     }
     if (!silent) renderTermTabs();
   }
   function renderTermTabs() {
     const list = [...termSessions.values()].filter((s) => s.cid === focusID);
     $('#focusTermTabs').innerHTML = list.map((s, i) => `<span class="term-tab ${s.key === activeTermKey ? 'active' : ''}" data-termtab="${s.key}">
-      ${esc(s.shell || 'default')} #${i + 1}<span class="x" data-termclose="${s.key}">×</span></span>`).join('') || '<span class="term-tab">无会话</span>';
+      ${esc(s.shell || 'default')} #${i + 1}<span class="x" data-termclose="${s.key}">×</span></span>`).join('') || '<span class="term-tab">No sessions</span>';
     $$('[data-termtab]').forEach((el) => (el.onclick = () => activateTermSession(el.dataset.termtab)));
     $$('[data-termclose]').forEach((el) => (el.onclick = (ev) => { ev.stopPropagation(); closeTermSession(el.dataset.termclose); }));
     renderShellSelect();
@@ -484,7 +573,7 @@
   }
   $('#focusNewShellBtn').onclick = () => { const c = clientByID(focusID); if (c) createTermSession(c); };
   $('#termConnectBtn').onclick = () => { const c = clientByID(focusID); if (c) createTermSession(c); };
-  $('#focusShellSelect').onchange = () => toast('新建终端将使用所选 Shell', 'ok');
+  $('#focusShellSelect').onchange = () => toast('New terminals will use the selected shell', 'ok');
 
   /* ---------- files (multi-tab) ---------- */
   function fileTabsFor(cid) { return [...fileTabs.values()].filter((t) => t.cid === cid); }
@@ -496,11 +585,11 @@
   function renderFileTabs() {
     const list = fileTabsFor(focusID);
     $('#fileTabs').innerHTML = list.map((t) => {
-      const dirty = t.kind === 'edit' && t.dirty && t.dirty.size ? '<span class="tab-dot" title="有未保存的修改">●</span>' : '';
+      const dirty = t.kind === 'edit' && t.dirty && t.dirty.size ? '<span class="tab-dot" title="Unsaved changes">●</span>' : '';
       const icon = t.kind === 'edit' ? '✎ ' : '';
       return `<span class="term-tab ${t.key === activeFileKey ? 'active' : ''}" data-ftab="${t.key}" title="${esc(t.path)}">
       ${icon}${esc(fileBaseName(t.path))} #${t.seq}${dirty}<span class="x" data-fclose="${t.key}">×</span></span>`;
-    }).join('') || '<span class="term-tab">无标签</span>';
+    }).join('') || '<span class="term-tab">No tabs</span>';
     $$('[data-ftab]').forEach((el) => (el.onclick = () => activateFileTab(el.dataset.ftab)));
     $$('[data-fclose]').forEach((el) => (el.onclick = (ev) => { ev.stopPropagation(); closeFileTab(el.dataset.fclose); }));
   }
@@ -533,7 +622,7 @@
     const tab = fileTabs.get(key);
     if (!tab) return;
     if (tab.kind === 'edit' && !force && tab.dirty && tab.dirty.size) {
-      if (!confirm('这个编辑器还有未保存的修改，确定关闭？')) return;
+      if (!confirm('This editor has unsaved changes. Close anyway?')) return;
     }
     if (tab.kind === 'edit') destroyEditorTab(tab);
     fileTabs.delete(key);
@@ -575,11 +664,11 @@
           <td><div class="fname"><span>${e.kind === 'dir' ? '📁' : e.kind === 'symlink' ? '🔗' : '📄'}</span>
             ${e.kind === 'dir'
               ? `<button class="alias-btn" data-dir="${esc(e.path)}">${esc(e.name)}</button>`
-              : `<span class="fname-text" data-open="${esc(e.path)}" title="双击编辑">${esc(e.name)}</span>`}</div></td>
+              : `<span class="fname-text" data-open="${esc(e.path)}" title="Double-click to edit">${esc(e.name)}</span>`}</div></td>
           <td>${esc(e.kind)}</td><td class="mono">${fmtBytes(e.size)}</td><td class="mono">${esc(e.mode || '')}</td>
-          <td class="mono">${e.mtime ? new Date(e.mtime * 1000).toLocaleString() : '—'}</td>
+          <td class="mono">${e.mtime ? new Date(e.mtime * 1000).toLocaleString() : '-'}</td>
           <td><div class="row-actions">
-            <button class="icon-btn" data-menu="${esc(e.path)}" data-kind="${esc(e.kind)}" title="操作菜单">⚙️</button>
+            <button class="icon-btn" data-menu="${esc(e.path)}" data-kind="${esc(e.kind)}" title="Actions">⚙️</button>
           </div></td>
         </tr>`).join('');
       $$('[data-dir]').forEach((el) => (el.onclick = () => loadFiles(el.dataset.dir)));
@@ -592,7 +681,7 @@
   /* ---------- staged text editor (CodeMirror 6) ---------- */
   let cm6Promise = null;
   const EDITOR_LANGS = [
-    { id: 'plain', label: '纯文本' }, { id: 'python', label: 'Python' }, { id: 'cpp', label: 'C / C++' },
+    { id: 'plain', label: 'Plain text' }, { id: 'python', label: 'Python' }, { id: 'cpp', label: 'C / C++' },
     { id: 'rust', label: 'Rust' }, { id: 'go', label: 'Go' },
     { id: 'javascript', label: 'JavaScript / TypeScript' }, { id: 'json', label: 'JSON' },
     { id: 'shell', label: 'Shell / Bash' }, { id: 'powershell', label: 'PowerShell' },
@@ -606,8 +695,8 @@
       cm6Promise = new Promise((resolve, reject) => {
         const s = document.createElement('script');
         s.src = '/vendor/cm6/editor.js';
-        s.onload = () => (window.She11CM ? resolve(window.She11CM) : reject(new Error('编辑器初始化失败')));
-        s.onerror = () => { cm6Promise = null; reject(new Error('编辑器资源加载失败')); };
+        s.onload = () => (window.She11CM ? resolve(window.She11CM) : reject(new Error('Editor failed to initialise')));
+        s.onerror = () => { cm6Promise = null; reject(new Error('Editor assets failed to load')); };
         document.head.appendChild(s);
       });
     }
@@ -623,13 +712,13 @@
     if (/^#!.*\bpython/.test(first)) return { id: 'python', why: 'shebang' };
     if (/^#!.*\bnode\b/.test(first)) return { id: 'javascript', why: 'shebang' };
     if (/^#!.*\b(pwsh|powershell)\b/.test(first)) return { id: 'powershell', why: 'shebang' };
-    if (/^<\?xml|<!DOCTYPE\s+html|<html[\s>]/i.test(t)) return { id: 'html', why: '标记语言' };
-    if (/\$env:[A-Za-z_]+|\bparam\s*\(|\bWrite-Host\b|\bGet-[A-Z][A-Za-z]+/.test(t)) return { id: 'powershell', why: 'PowerShell 语法' };
-    if (/\bpackage\s+main\b[\s\S]*\bfunc\s+main\s*\(/.test(t)) return { id: 'go', why: 'Go 语法' };
-    if (/\bfn\s+main\s*\(|\buse\s+std::|->\s*Result\s*</.test(t)) return { id: 'rust', why: 'Rust 语法' };
-    if (/#include\s*[<"]|\bint\s+main\s*\(|\bstd::|\busing\s+namespace\s+\w+/.test(t)) return { id: 'cpp', why: 'C/C++ 语法' };
-    if (/^\s*def\s+\w+\s*\([^)]*\)\s*:|^\s*from\s+\w+\s+import\s+/m.test(t)) return { id: 'python', why: 'Python 语法' };
-    if (/^\s*(function|const|let|var|class)\s+[\w$]+|=>\s*\{|\brequire\s*\(/m.test(t)) return { id: 'javascript', why: 'JavaScript 语法' };
+    if (/^<\?xml|<!DOCTYPE\s+html|<html[\s>]/i.test(t)) return { id: 'html', why: 'markup' };
+    if (/\$env:[A-Za-z_]+|\bparam\s*\(|\bWrite-Host\b|\bGet-[A-Z][A-Za-z]+/.test(t)) return { id: 'powershell', why: 'PowerShell syntax' };
+    if (/\bpackage\s+main\b[\s\S]*\bfunc\s+main\s*\(/.test(t)) return { id: 'go', why: 'Go syntax' };
+    if (/\bfn\s+main\s*\(|\buse\s+std::|->\s*Result\s*</.test(t)) return { id: 'rust', why: 'Rust syntax' };
+    if (/#include\s*[<"]|\bint\s+main\s*\(|\bstd::|\busing\s+namespace\s+\w+/.test(t)) return { id: 'cpp', why: 'C/C++ syntax' };
+    if (/^\s*def\s+\w+\s*\([^)]*\)\s*:|^\s*from\s+\w+\s+import\s+/m.test(t)) return { id: 'python', why: 'Python syntax' };
+    if (/^\s*(function|const|let|var|class)\s+[\w$]+|=>\s*\{|\brequire\s*\(/m.test(t)) return { id: 'javascript', why: 'JavaScript syntax' };
     const trimmed = t.trim();
     if (/^[\[{]/.test(trimmed)) { try { JSON.parse(trimmed); return { id: 'json', why: 'JSON' }; } catch (_) {} }
     if (/^\s*\[[^\]]+\]\s*$/m.test(t) && /^\s*[\w.-]+\s*=\s*.+$/m.test(t)) return { id: 'toml', why: 'TOML/INI' };
@@ -640,7 +729,7 @@
       js: 'javascript', mjs: 'javascript', cjs: 'javascript', ts: 'javascript', json: 'json', sh: 'shell',
       bash: 'shell', zsh: 'shell', ps1: 'powershell', psm1: 'powershell', html: 'html', htm: 'html',
       css: 'css', toml: 'toml', yaml: 'yaml', yml: 'yaml' };
-    if (extMap[ext]) return { id: extMap[ext], why: '扩展名' };
+    if (extMap[ext]) return { id: extMap[ext], why: 'extension' };
     return { id: 'plain', why: '' };
   }
 
@@ -657,8 +746,8 @@
     const wrap = document.createElement('div');
     wrap.className = 'ed-instance hidden';
     wrap.innerHTML = `<div class="ed-surface"></div>
-      <div class="ed-loading"><div class="ed-spin"></div><div class="ed-loading-text">正在载入…</div>
-      <button class="btn sm ed-abort">取消</button></div>`;
+      <div class="ed-loading"><div class="ed-spin"></div><div class="ed-loading-text">Loading...</div>
+      <button class="btn sm ed-abort">Cancel</button></div>`;
     $('#editorHost').appendChild(wrap);
     tab.wrap = wrap;
     tab.surface = wrap.querySelector('.ed-surface');
@@ -691,21 +780,21 @@
     $('#edPath').textContent = tab.path;
     $('#edPath').title = tab.path;
     const sel = $('#edLang');
-    const autoLabel = det.id && det.id !== 'plain' ? `自动 (${langLabel(det.id)})` : '自动 (纯文本)';
+    const autoLabel = det.id && det.id !== 'plain' ? `Auto (${langLabel(det.id)})` : 'Auto (plain text)';
     sel.innerHTML = `<option value="auto">${esc(autoLabel)}</option>` +
       EDITOR_LANGS.map((l) => `<option value="${l.id}">${esc(l.label)}</option>`).join('');
     sel.value = tab.lang || 'auto';
     const n = tab.dirty ? tab.dirty.size : 0;
-    $('#edDirty').textContent = n ? `● 已修改 ${n} 页` : '';
+    $('#edDirty').textContent = n ? `● ${n} page(s) modified` : '';
     const m = tab.meta || {};
-    $('#edMeta').textContent = m.size != null ? `${fmtBytes(m.size)} · ${String(m.eol || 'lf').toUpperCase()}` : '';
-    $('#edPageInfo').textContent = m.pages ? `${(tab.page || 0) + 1} / ${m.pages}` : '—';
+    $('#edMeta').textContent = m.size != null ? `${fmtBytes(m.size)} | ${String(m.eol || 'lf').toUpperCase()}` : '';
+    $('#edPageInfo').textContent = m.pages ? `${(tab.page || 0) + 1} / ${m.pages}` : '-';
     $('#edPrev').disabled = !m.pages || tab.page <= 0;
     $('#edNext').disabled = !m.pages || tab.page >= m.pages - 1;
     $('#edSaveBtn').disabled = !n || tab.saving;
-    $('#edSaveBtn').textContent = tab.saving ? '保存中…' : '保存';
+    $('#edSaveBtn').textContent = tab.saving ? 'Saving...' : 'Save';
     if (tab.loaded) {
-      $('#editorLines').textContent = `行 ${tab.loaded.line_start}–${tab.loaded.line_end} · 本页 ${fmtBytes(tab.loaded.end - tab.loaded.start)}`;
+      $('#editorLines').textContent = `Lines ${tab.loaded.line_start}-${tab.loaded.line_end} - page ${fmtBytes(tab.loaded.end - tab.loaded.start)}`;
     } else {
       $('#editorLines').textContent = '';
     }
@@ -731,15 +820,15 @@
   async function stageEditorTab(tab) {
     const jobId = 'stg-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);
     tab.stageJob = jobId;
-    setEditorLoading(tab, '正在暂存远程文件…');
-    setEditorStatus(tab, '正在把文件下载到 commander 暂存区（支持取消）');
+    setEditorLoading(tab, 'Staging remote file...');
+    setEditorStatus(tab, 'Downloading to the commander staging area (cancellable)');
     const timer = setInterval(async () => {
       if (tab.destroyed) return;
       try {
         const j = await api('/api/files/progress?id=' + encodeURIComponent(jobId));
         if (j.total > 0) {
           const pct = Math.floor((j.done / j.total) * 100);
-          setEditorLoading(tab, `正在暂存远程文件… ${pct}%（${fmtBytes(j.done)} / ${fmtBytes(j.total)}）`);
+          setEditorLoading(tab, `Staging remote file... ${pct}% (${fmtBytes(j.done)} / ${fmtBytes(j.total)})`);
         }
       } catch (_) {}
     }, 450);
@@ -756,7 +845,7 @@
       await loadEditorPage(tab, 0);
     } catch (e) {
       if (tab.destroyed) return;
-      toast('无法打开编辑器：' + e.message, 'err');
+      toast('Cannot open editor: ' + e.message, 'err');
       closeFileTab(tab.key, true);
     } finally {
       clearInterval(timer);
@@ -767,7 +856,7 @@
   async function loadEditorPage(tab, page) {
     if (tab.destroyed) return;
     editorWrap(tab);
-    setEditorLoading(tab, `正在加载第 ${page + 1} 页…`);
+    setEditorLoading(tab, `Loading page ${page + 1}...`);
     const r = await api(`/api/files/stage/page?id=${encodeURIComponent(tab.stageId)}&page=${page}`);
     if (tab.destroyed) return;
     const p = r.result;
@@ -800,7 +889,7 @@
     clearEditorLoading(tab);
     tab.wrap.classList.toggle('hidden', tab.key !== activeFileKey);
     renderEditorChrome(tab);
-    setEditorStatus(tab, `第 ${p.page + 1} 页 · 原文件行 ${p.line_start}–${p.line_end}`);
+    setEditorStatus(tab, `Page ${p.page + 1} - source lines ${p.line_start}-${p.line_end}`);
     if (tab.key === activeFileKey) setTimeout(() => { try { tab.handle.measure(); tab.handle.focus(); } catch (_) {} }, 20);
   }
 
@@ -816,12 +905,12 @@
 
   async function saveEditorTab(tab) {
     if (!tab.meta || tab.saving || tab.destroyed) return;
-    if (!tab.dirty.size) { toast('没有需要保存的修改'); return; }
+    if (!tab.dirty.size) { toast('No changes to save'); return; }
     const pages = [...tab.dirty.entries()].map(([idx, text]) => {
       const b = tab.bounds.get(idx);
       return b ? { start: b.start, end: b.end, text } : null;
     }).filter(Boolean);
-    if (!pages.length) { toast('页面边界已失效，请重新载入后再保存', 'err'); return; }
+    if (!pages.length) { toast('Page boundaries are stale; reload before saving', 'err'); return; }
     tab.saving = true;
     if (tab.handle) tab.handle.setReadOnly(true);
     if (tab.wrap) tab.wrap.classList.add('saving');
@@ -837,7 +926,7 @@
         r = await withTransferRetry(() => send(false));
       } catch (e) {
         if (e.status === 409) {
-          if (!confirm('远程文件在编辑期间被修改了。\n\n确定要用当前内容覆盖它吗？')) throw e;
+          if (!confirm('The remote file changed while you were editing.\n\nOverwrite it with your current content?')) throw e;
           r = await withTransferRetry(() => send(true));
         } else { throw e; }
       }
@@ -846,10 +935,10 @@
       // Keep the (now-correct-for-current-page) bounds; pages are re-fetched
       // with fresh bounds whenever they are visited again.
       renderFileTabs();
-      toast('已保存到 ' + tab.path, 'ok');
+      toast('Saved to ' + tab.path, 'ok');
       await refreshPageBounds(tab);
     } catch (e) {
-      toast('保存失败：' + e.message, 'err');
+      toast('Save failed: ' + e.message, 'err');
     } finally {
       tab.saving = false;
       if (tab.handle) tab.handle.setReadOnly(false);
@@ -881,8 +970,8 @@
 
   async function reloadEditorTab(tab) {
     if (tab.destroyed || !tab.stageId || tab.saving) return;
-    if (tab.dirty.size && !confirm('放弃未保存的修改，并从远程重新载入？')) return;
-    setEditorLoading(tab, '正在从远程重新载入…');
+    if (tab.dirty.size && !confirm('Discard unsaved changes and reload from the remote?')) return;
+    setEditorLoading(tab, 'Reloading from remote...');
     try {
       const r = await api(`/api/files/stage/reload?id=${encodeURIComponent(tab.stageId)}`, { method: 'POST' });
       tab.meta = r.result;
@@ -891,9 +980,9 @@
       tab.detectedDone = false;
       renderFileTabs();
       await loadEditorPage(tab, 0);
-      toast('已重新载入 ' + tab.path, 'ok');
+      toast('Reloaded ' + tab.path, 'ok');
     } catch (e) {
-      toast('重新载入失败：' + e.message, 'err');
+      toast('Reload failed: ' + e.message, 'err');
       clearEditorLoading(tab);
     }
   }
@@ -903,7 +992,7 @@
     const next = (tab.page || 0) + delta;
     if (next < 0 || next >= tab.meta.pages) return;
     try { await loadEditorPage(tab, next); }
-    catch (e) { toast('加载页面失败：' + e.message, 'err'); clearEditorLoading(tab); }
+    catch (e) { toast('Failed to load page: ' + e.message, 'err'); clearEditorLoading(tab); }
   }
 
   function destroyEditorTab(tab) {
@@ -948,17 +1037,17 @@
       } else {
         fill.classList.add('indeterminate');
       }
-      status.textContent = '下载中…';
+      status.textContent = 'Downloading...';
       bytes.textContent = fmtBytes(job.done) + ' / ' + total;
     } else if (job.status === 'done') {
       fill.classList.remove('indeterminate');
       fill.style.width = '100%';
-      status.textContent = '已完成';
+      status.textContent = 'Done';
       bytes.textContent = fmtBytes(job.done);
     } else {
       fill.classList.remove('indeterminate');
       fill.style.width = '0';
-      status.textContent = job.status === 'cancelled' ? '已取消' : '失败';
+      status.textContent = job.status === 'cancelled' ? 'Cancelled' : 'Failed';
       bytes.textContent = '';
     }
   }
@@ -990,9 +1079,9 @@
     item.className = 'dl-item';
     item.dataset.id = id;
     item.innerHTML = `<div class="dl-head"><span class="dl-name" title="${esc(path)}">${esc(baseName(path))}</span>
-        <button class="dl-x" title="取消 / 移除">×</button></div>
+        <button class="dl-x" title="Cancel / remove">×</button></div>
       <div class="dl-bar"><span class="dl-fill indeterminate"></span></div>
-      <div class="dl-meta"><span class="dl-status">准备中…</span><span class="dl-bytes"></span></div>`;
+      <div class="dl-meta"><span class="dl-status">Preparing...</span><span class="dl-bytes"></span></div>`;
     $('#dlDock').appendChild(item);
     const job = { id, path, item, status: 'running', done: 0, total: 0, timer: null, started: Date.now() };
     dlJobs.set(id, job);
@@ -1001,7 +1090,7 @@
         try {
           await api('/api/files/cancel?id=' + encodeURIComponent(id), { method: 'POST' });
           dlFinish(job, 'cancelled');
-        } catch (e) { toast('取消失败：' + e.message, 'err'); }
+        } catch (e) { toast('Cancel failed: ' + e.message, 'err'); }
         return;
       }
       if (job.timer) clearInterval(job.timer);
@@ -1012,7 +1101,7 @@
     const a = document.createElement('a');
     a.href = `/api/files/download?client_id=${encodeURIComponent(focusID)}&path=${encodeURIComponent(path)}&job_id=${encodeURIComponent(id)}`;
     document.body.appendChild(a); a.click(); a.remove();
-    toast('下载已开始', 'ok');
+    toast('Download started', 'ok');
   }
   function lastBrowsePath() {
     const list = [...fileTabs.values()].filter((t) => t.cid === focusID && t.kind === 'browse');
@@ -1044,29 +1133,32 @@
       if (act === 'download') { downloadFile(path); return; }
       if (act === 'edit') { createEditorTab(focusID, path); return; }
       if (act === 'delete') {
-        if (kind === 'dir' && !confirm('确认递归删除目录及其全部内容？\n' + path)) return;
+        if (kind === 'dir' && !confirm('Recursively delete this directory and everything inside?\n' + path)) return;
         await api(fileOpURL('delete', path), { method: 'POST' });
-        toast('已删除：' + path, 'ok');
+        toast('Deleted: ' + path, 'ok');
       } else if (act === 'copy' || act === 'move') {
         fileClipboard = { clientID: focusID, path: path, op: act };
-        toast((act === 'copy' ? '已复制' : '已剪切') + '：' + path + ' · 到目标目录点「粘贴」', 'ok');
+        toast((act === 'copy' ? 'Copied' : 'Cut') + ': ' + path + ' - Paste in the target directory', 'ok');
         return;
       } else if (act === 'rename') {
-        const next = prompt('新名称（留在当前目录）：', baseName(path));
+        const next = await askInput({
+          title: 'Rename', label: 'New name', value: baseName(path),
+          hint: 'The file stays in the same directory.', confirmText: 'Rename',
+        });
         if (!next) return;
         const dir = path.replace(/[\\/]([^\\/]*)$/, '') || '/';
         await api(fileOpURL('rename', path, joinRemote(dir, next), $('#filePasteOverwrite').checked), { method: 'POST' });
-        toast('已改名为 ' + next, 'ok');
+        toast('Renamed to ' + next, 'ok');
       }
       loadFiles(currentDir());
-    } catch (e) { toast('操作失败：' + e.message, 'err'); }
+    } catch (e) { toast('Operation failed: ' + e.message, 'err'); }
   }
   function openFileMenu(ev, path, kind) {
     ev.stopPropagation();
     const menu = $('#fileCtxMenu');
     const items = kind === 'dir'
-      ? [['download', '下载', ''], ['delete', '删除', 'danger'], ['move', '剪切', ''], ['copy', '复制', ''], ['rename', '改名', '']]
-      : [['download', '下载', ''], ['delete', '删除', 'danger'], ['move', '剪切', ''], ['copy', '复制', ''], ['edit', '编辑', ''], ['rename', '改名', '']];
+      ? [['download', 'Download', ''], ['delete', 'Delete', 'danger'], ['move', 'Cut', ''], ['copy', 'Copy', ''], ['rename', 'Rename', '']]
+      : [['download', 'Download', ''], ['delete', 'Delete', 'danger'], ['move', 'Cut', ''], ['copy', 'Copy', ''], ['edit', 'Edit', ''], ['rename', 'Rename', '']];
     menu.innerHTML = items.map(([act, label, cls]) =>
       `<button class="ctx-item ${cls}" data-act="${act}" data-path="${esc(path)}" data-kind="${esc(kind)}">${label}</button>`
     ).join('');
@@ -1080,38 +1172,78 @@
   document.addEventListener('click', hideFileMenu);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideFileMenu(); });
 
+  function isAbsoluteRemotePath(p) {
+    return p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\');
+  }
+  function openDirModal() {
+    if (!focusID) return;
+    const input = $('#dirModalInput');
+    input.value = currentDir();
+    $('#dirModal').classList.add('open');
+    setTimeout(() => { input.focus(); input.select(); }, 0);
+  }
+  function closeDirModal() { $('#dirModal').classList.remove('open'); }
+  function confirmDirModal() {
+    const input = $('#dirModalInput');
+    let p = input.value.trim();
+    if (!p) { toast('Enter a directory path', 'err'); input.focus(); return; }
+    if (!isAbsoluteRemotePath(p)) p = joinRemote(currentDir(), p);
+    // Strip trailing separators, but keep filesystem roots ("/", "C:\").
+    if (p.length > 1 && !/^[A-Za-z]:[\\/]$/.test(p)) p = p.replace(/[\\/]+$/, '');
+    if (!p) p = '/';
+    closeDirModal();
+    loadFiles(p);
+  }
+  $('#fileGoBtn').onclick = openDirModal;
+  $('#closeDirModalBtn').onclick = closeDirModal;
+  $('#cancelDirModalBtn').onclick = closeDirModal;
+  $('#confirmDirBtn').onclick = confirmDirModal;
+  $('#dirModal').onclick = (e) => { if (e.target === $('#dirModal')) closeDirModal(); };
+  $('#dirModalInput').onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); confirmDirModal(); }
+    if (e.key === 'Escape') { e.preventDefault(); closeDirModal(); }
+  };
+
   $('#fileNewTabBtn').onclick = () => {
     if (!focusID) return;
     createFileTab(focusID, lastBrowsePath());
   };
   $('#fileMkdirBtn').onclick = async () => {
     if (!focusID) return;
-    const name = prompt('新文件夹名称：');
+    const name = await askInput({
+      title: 'New folder', label: 'Folder name',
+      hint: 'Created in ' + currentDir(), confirmText: 'Create',
+    });
     if (!name) return;
     try {
       await api(fileOpURL('mkdir', joinRemote(currentDir(), name)), { method: 'POST' });
-      toast('已创建文件夹 ' + name, 'ok');
+      toast('Folder created: ' + name, 'ok');
       loadFiles(currentDir());
-    } catch (e) { toast('创建失败：' + e.message, 'err'); }
+    } catch (e) { toast('Create failed: ' + e.message, 'err'); }
   };
   $('#filePasteBtn').onclick = async () => {
-    if (!fileClipboard) { toast('剪贴板为空，先点行的 ⚙️ → 复制/剪切', 'err'); return; }
-    if (fileClipboard.clientID !== focusID) { toast('剪贴板属于另一台设备，已拒绝', 'err'); return; }
+    if (!fileClipboard) { toast('Clipboard is empty. Use Actions -> Copy/Cut on a row first.', 'err'); return; }
+    if (fileClipboard.clientID !== focusID) { toast('Clipboard belongs to another device; refused.', 'err'); return; }
     const dest = joinRemote(currentDir(), baseName(fileClipboard.path));
     const overwrite = !!$('#filePasteOverwrite').checked;
     try {
       await api(fileOpURL(fileClipboard.op, fileClipboard.path, dest, overwrite), { method: 'POST' });
-      toast((fileClipboard.op === 'move' ? '已移动' : '已复制') + '到 ' + dest, 'ok');
+      toast((fileClipboard.op === 'move' ? 'Moved' : 'Copied') + ' to ' + dest, 'ok');
       fileClipboard = null;
       loadFiles(currentDir());
-    } catch (e) { toast('粘贴失败：' + e.message, 'err'); }
+    } catch (e) { toast('Paste failed: ' + e.message, 'err'); }
   };
   $('#focusUploadBtn').onclick = () => $('#focusFileInput').click();
   $('#focusFileInput').onchange = async () => {
     const f = $('#focusFileInput').files[0];
     if (!f || !focusID) return;
     const cur = (activeFileTab() || {}).path || '/';
-    const remote = prompt('上传到远程的完整路径：', cur.replace(/\/$/, '') + '/' + f.name);
+    const remote = await askInput({
+      title: 'Upload', label: 'Remote path',
+      value: cur.replace(/\/$/, '') + '/' + f.name,
+      hint: 'Full destination path on ' + focusID + '. Only this path is asked here; the file picker stays native.',
+      confirmText: 'Upload',
+    });
     if (!remote) { $('#focusFileInput').value = ''; return; }
     const fd = new FormData();
     fd.append('client_id', focusID);
@@ -1119,13 +1251,13 @@
     fd.append('compress', state.transfer.compress || 'zstd');
     fd.append('overwrite', String(!!state.transfer.overwrite));
     fd.append('file', f);
-    $('#focusFilePreview').textContent = '正在上传 ' + f.name + ' …';
+    $('#focusFilePreview').textContent = 'Uploading ' + f.name + '...';
     try {
       const r = await api('/api/files/upload', { method: 'POST', body: fd });
-      $('#focusFilePreview').textContent = '上传完成 · ' + fmtBytes(r.result && r.result.bytes) + ' · ' + (r.result && r.result.sha256 || '');
-      toast('上传完成', 'ok');
+      $('#focusFilePreview').textContent = 'Upload complete - ' + fmtBytes(r.result && r.result.bytes) + ' - ' + (r.result && r.result.sha256 || '');
+      toast('Upload complete', 'ok');
       loadFiles(cur);
-    } catch (e) { toast('上传失败：' + e.message, 'err'); $('#focusFilePreview').textContent = '上传失败：' + e.message; }
+    } catch (e) { toast('Upload failed: ' + e.message, 'err'); $('#focusFilePreview').textContent = 'Upload failed: ' + e.message; }
     $('#focusFileInput').value = '';
   };
 
@@ -1143,7 +1275,6 @@
     $('#cfgIdleTimeout').value = t.idle_timeout || 300;
     $('#cfgWebPort').value = w.port || 18080;
     $('#cfgTheme').value = w.theme || 'dark';
-    $('#jsonLivePreview').textContent = JSON.stringify(state, null, 2);
   }
   $('#refreshSettingsBtn').onclick = () => loadState().then(renderSettings);
   $('#saveSettingsBtn').onclick = async () => {
@@ -1154,7 +1285,7 @@
     };
     try {
       const r = await put('/api/settings', body);
-      toast(r.message || '已保存', 'ok');
+      toast(r.message || 'Saved', 'ok');
       await loadState(); renderSettings();
     } catch (e) { toast(e.message, 'err'); }
   };
@@ -1175,9 +1306,9 @@
       if (m) {
         const id = decodeURIComponent(m[1]);
         if (clientByID(id)) openFocus(id);
-        else toast('目标客户端不在线：' + id, 'err');
+        else toast('Target client is offline: ' + id, 'err');
       }
-    } catch (e) { toast('初始化失败：' + e.message, 'err'); }
+    } catch (e) { toast('Initialisation failed: ' + e.message, 'err'); }
   }
   init();
 })();
