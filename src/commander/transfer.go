@@ -32,6 +32,8 @@ type TransferOptions struct {
 	Quiet       bool // MCP: no progress rendering
 	Context     context.Context
 	ProtoKind   string
+	Raw         bool      // keep a downloaded directory as a tar archive file
+	Writer      io.Writer // stream the payload here instead of writing a path
 }
 
 // ErrCancelled distinguishes a user/AI cancellation from a transport failure.
@@ -197,22 +199,26 @@ func (c *Commander) transferDownload(servers []ServerConf, target, remote, local
 	}
 	var p *progress
 	var cb filetransfer.ProgressFunc
-	if !opts.Quiet {
-		p = newProgress("download", res.Size, opts.JSON)
+	if progressFn != nil {
+		// Callers such as WebUI poll the transfer even in quiet mode.
 		cb = progressFn
-		if cb == nil {
-			q := p
-			cb = func(done, _ int64) { q.update(done) }
-		}
+	} else if !opts.Quiet {
+		p = newProgress("download", res.Size, opts.JSON)
+		q := p
+		cb = func(done, _ int64) { q.update(done) }
 	}
 	var src io.Reader = idleStream{stm, opts.IdleTimeout}
 	if opts.Rate > 0 {
 		src = newRateReader(src, opts.Rate, ctx)
 	}
-	stats, err := filetransfer.ReceivePath(src, local, kind,
-		filetransfer.Options{Compress: opts.Compress, ZstdLevel: opts.ZstdLevel, Overwrite: opts.Overwrite,
-			Preserve: opts.Preserve, Symlinks: opts.Symlinks, MaxSize: opts.MaxSize},
-		res.Size, cb)
+	fopts := filetransfer.Options{Compress: opts.Compress, ZstdLevel: opts.ZstdLevel, Overwrite: opts.Overwrite,
+		Preserve: opts.Preserve, Symlinks: opts.Symlinks, MaxSize: opts.MaxSize, Raw: opts.Raw}
+	var stats filetransfer.Stats
+	if opts.Writer != nil {
+		stats, err = filetransfer.ReceiveToWriter(src, kind, fopts, res.Size, cb, opts.Writer)
+	} else {
+		stats, err = filetransfer.ReceivePath(src, local, kind, fopts, res.Size, cb)
+	}
 	if ctx.Err() != nil {
 		_ = stm.Close()
 		if p != nil {
@@ -311,13 +317,12 @@ func (c *Commander) transferUpload(servers []ServerConf, target, local, remote s
 	defer close(watchDone)
 	var p *progress
 	var cb filetransfer.ProgressFunc
-	if !opts.Quiet {
-		p = newProgress("upload", total, opts.JSON)
+	if progressFn != nil {
 		cb = progressFn
-		if cb == nil {
-			q := p
-			cb = func(done, _ int64) { q.update(done) }
-		}
+	} else if !opts.Quiet {
+		p = newProgress("upload", total, opts.JSON)
+		q := p
+		cb = func(done, _ int64) { q.update(done) }
 	}
 	var dst io.Writer = idleStream{stm, opts.IdleTimeout}
 	if opts.Rate > 0 {
@@ -325,11 +330,13 @@ func (c *Commander) transferUpload(servers []ServerConf, target, local, remote s
 	}
 	stats, err := filetransfer.SendPath(dst, local,
 		filetransfer.Options{Compress: opts.Compress, ZstdLevel: opts.ZstdLevel, Overwrite: opts.Overwrite,
-			Preserve: opts.Preserve, Symlinks: opts.Symlinks, MaxSize: opts.MaxSize},
+			Preserve: opts.Preserve, Symlinks: opts.Symlinks, MaxSize: opts.MaxSize, Raw: opts.Raw},
 		total, files, cb)
 	_ = stm.Close()
 	if err != nil {
-		p.finish("failed")
+		if p != nil {
+			p.finish("failed")
+		}
 		return nil, err
 	}
 	stop := boundControl(lc, opts.IdleTimeout)
@@ -372,7 +379,9 @@ func (c *Commander) transferUpload(servers []ServerConf, target, local, remote s
 		}
 		return nil, fmt.Errorf("receiver wrote %d bytes, sender read %d", ack.Bytes, stats.Bytes)
 	}
-	p.finish("ok")
+	if p != nil {
+		p.finish("ok")
+	}
 	return &TransferResult{
 		Direction: "upload", ClientID: id, Source: local, Destination: remote,
 		Kind: stats.Kind, Bytes: stats.Bytes, Files: stats.Files,

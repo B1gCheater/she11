@@ -25,6 +25,7 @@ type Options struct {
 	Preserve  bool
 	Symlinks  string // skip | keep
 	MaxSize   int64  // receiver cap in bytes, 0 = unlimited
+	Raw       bool   // for directories: keep the wire stream as an archive file
 }
 
 // Stats describes a completed transfer.
@@ -246,6 +247,40 @@ func copyProgress(dst io.Writer, src io.Reader, done *int64, total int64, progre
 	}
 }
 
+// ReceiveToWriter streams one received payload to w instead of a filesystem
+// path. WebUI downloads use this so the browser gets bytes immediately: a raw
+// directory writes the compressed tar exactly as it arrives, a single file is
+// decompressed first. The trailer is validated after the copy.
+func ReceiveToWriter(r io.Reader, kind string, opts Options, total int64, progress ProgressFunc, w io.Writer) (Stats, error) {
+	tr := NewTrailerReader(r)
+	h := sha256.New()
+	var src io.Reader
+	if kind == proto.KindDir && opts.Raw {
+		src = io.TeeReader(tr, h)
+	} else {
+		dr, err := decompressor(tr, opts.Compress)
+		if err != nil {
+			return Stats{}, err
+		}
+		defer dr.Close()
+		src = io.TeeReader(dr, h)
+	}
+	pr := &progressReader{r: src, total: total, cb: progress}
+	n, err := io.Copy(w, pr)
+	if err != nil {
+		return Stats{}, err
+	}
+	if err := tr.Finish(); err != nil {
+		return Stats{}, err
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	files := 1
+	if kind == proto.KindDir {
+		files = 0 // unknown for a raw archive
+	}
+	return Stats{Kind: kind, Bytes: n, Files: files, WireBytes: n, SHA256: sum, WireSHA256: sum}, nil
+}
+
 // ReceivePath reads a payload from r and writes it to dst. kind selects raw
 // file vs tar extraction; total is the expected uncompressed size for
 // progress, or 0 when unknown.
@@ -260,6 +295,23 @@ func ReceivePath(r io.Reader, dst, kind string, opts Options, total int64, progr
 	src := io.TeeReader(dr, content)
 	stats := Stats{Kind: kind}
 
+	if kind == proto.KindDir && opts.Raw {
+		// Keep the compressed tar exactly as it arrived on the wire. This is
+		// what lets a browser download a directory as one .tar[.zstd|.gz]
+		// file without re-compressing it locally.
+		content := sha256.New()
+		n, err := writeAtomic(dst, io.TeeReader(tr, content), 0o644, time.Time{}, opts, opts.MaxSize)
+		if err != nil {
+			return Stats{}, err
+		}
+		if err := tr.Finish(); err != nil {
+			return Stats{}, err
+		}
+		sum := hex.EncodeToString(content.Sum(nil))
+		stats.Bytes, stats.WireBytes = n, n
+		stats.SHA256, stats.WireSHA256 = sum, sum
+		return stats, nil
+	}
 	if kind == proto.KindDir {
 		files, bytes, err := extractTar(src, dst, opts, progress, total)
 		if err != nil {

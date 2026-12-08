@@ -5,9 +5,12 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 func writeTree(t *testing.T, root string) {
@@ -63,6 +66,70 @@ func TestRoundTripDirectory(t *testing.T) {
 				if !bytes.Equal(want, got) {
 					t.Fatalf("%s content mismatch", rel)
 				}
+			}
+		})
+	}
+}
+
+func TestRawDirectoryArchive(t *testing.T) {
+	for _, compress := range []string{"none", "zstd"} {
+		t.Run(compress, func(t *testing.T) {
+			src := t.TempDir()
+			writeTree(t, src)
+			kind, total, files, err := Inspect(src)
+			if err != nil || kind != "dir" {
+				t.Fatalf("Inspect = %q %v", kind, err)
+			}
+			var wire bytes.Buffer
+			if _, err := SendPath(&wire, src, Options{Compress: compress}, total, files, nil); err != nil {
+				t.Fatal(err)
+			}
+			dst := filepath.Join(t.TempDir(), "out.tar.zstd")
+			stats, err := ReceivePath(&wire, dst, kind, Options{Compress: compress, Raw: true}, total, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fi, err := os.Stat(dst)
+			if err != nil || fi.IsDir() {
+				t.Fatalf("archive is not a file: %v", err)
+			}
+			data, err := os.ReadFile(dst)
+			if err != nil || int64(len(data)) != stats.WireBytes {
+				t.Fatalf("archive size %d != wire %d (%v)", len(data), stats.WireBytes, err)
+			}
+			var tarData []byte
+			if compress == "none" {
+				tarData = data
+			} else {
+				if len(data) < 4 || data[0] != 0x28 || data[1] != 0xb5 || data[2] != 0x2f || data[3] != 0xfd {
+					t.Fatalf("missing zstd magic: % x", data[:4])
+				}
+				dec, err := zstd.NewReader(bytes.NewReader(data))
+				if err != nil {
+					t.Fatal(err)
+				}
+				tarData, err = io.ReadAll(dec)
+				dec.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			tr := tar.NewReader(bytes.NewReader(tarData))
+			n := 0
+			for {
+				hdr, err := tr.Next()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if hdr.Typeflag == tar.TypeReg {
+					n++
+				}
+			}
+			if n != 3 {
+				t.Fatalf("archive entries = %d, want 3", n)
 			}
 		})
 	}
