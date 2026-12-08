@@ -19,10 +19,10 @@ usage:
 config:
   -c, --config PATH              toml config path. If given, ALL other options are
                                  ignored. (default lookup: ./she11_server.toml)
-listen — client:
+listen - client:
   --tcp-client-listen LIST       "0.0.0.0:1337,666,127.0.0.1:8888"
   --udp-client-listen LIST       "[::]:6666,2077"
-listen — commander:
+listen - commander:
   --tcp-commander-listen LIST    "0.0.0.0:1337,666,127.0.0.1:8888"
   --udp-commander-listen LIST    "[::]:6666,2077"
 tls:
@@ -33,7 +33,8 @@ auth:
   --commander-password STR       operator password (REQUIRED)
   --max-wrong "N,SEC"            wrong attempts,ban seconds (default 3,60)
 limits:
-  --max-commander N              concurrent commanders (default: unlimited)
+  --max-commander N              distinct commander consoles (default: unlimited)
+  --max-commander-conns N        raw commander sockets (default: unlimited)
   --max-clients N                registered clients (default: 2000)
   --max-sessions-total N         relay sessions (default: 0 = unlimited)
   --open-shell-timeout SEC       OPEN -> ACCEPT wait (default: 5)
@@ -53,24 +54,25 @@ func ParseCLI(args []string) (*Config, error) {
 	fs.SetOutput(os.Stderr)
 
 	var (
-		configPath string
-		tcpCL      string
-		udpCL      string
-		tcpCmdL    string
-		udpCmdL    string
-		cert, key  string
-		magicList  string
-		password   string
-		maxWrongS  string
-		maxCmdr    int
-		maxClients int
-		maxSessTot int
-		openTO     int
-		logFolder  string
-		logLevel   string
-		srvName    string
-		pubAddr    string
-		help       bool
+		configPath   string
+		tcpCL        string
+		udpCL        string
+		tcpCmdL      string
+		udpCmdL      string
+		cert, key    string
+		magicList    string
+		password     string
+		maxWrongS    string
+		maxCmdr      int
+		maxCmdrConns int
+		maxClients   int
+		maxSessTot   int
+		openTO       int
+		logFolder    string
+		logLevel     string
+		srvName      string
+		pubAddr      string
+		help         bool
 	)
 	fs.StringVar(&configPath, "c", "", "")
 	fs.StringVar(&configPath, "config", "", "")
@@ -84,6 +86,7 @@ func ParseCLI(args []string) (*Config, error) {
 	fs.StringVar(&password, "commander-password", "", "")
 	fs.StringVar(&maxWrongS, "max-wrong", "", "")
 	fs.IntVar(&maxCmdr, "max-commander", 0, "")
+	fs.IntVar(&maxCmdrConns, "max-commander-conns", 0, "")
 	fs.IntVar(&maxClients, "max-clients", 0, "")
 	fs.IntVar(&maxSessTot, "max-sessions-total", 0, "")
 	fs.IntVar(&openTO, "open-shell-timeout", 0, "")
@@ -131,6 +134,7 @@ func ParseCLI(args []string) (*Config, error) {
 	cfg.Auth.MagicList = SplitList(magicList)
 	cfg.Auth.CommanderPassword = password
 	cfg.Limits.MaxCommander = maxCmdr
+	cfg.Limits.MaxCommanderConns = maxCmdrConns
 	cfg.Limits.MaxClients = maxClients
 	cfg.Limits.MaxSessionsTotal = maxSessTot
 	cfg.Limits.OpenShellTimeout = openTO

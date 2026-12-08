@@ -76,7 +76,7 @@ key  = "./server.key"
 #             [[auth.commander]] entry grants access; removing an entry and
 #             restarting the relay revokes that password immediately. The
 #             alias is written to connection logs, so make it recognizable
-#             ("tom", "张三"). Do not reuse a password across entries.
+#             ("tom", "zhang"). Do not reuse a password across entries.
 #
 # commander_password (legacy): one shared password for old configs. It is
 #             treated as an entry named "legacy" only when no [[auth.commander]]
@@ -98,27 +98,33 @@ name     = "tom"
 password = "CHANGE-ME-tom-password"
 
 [[auth.commander]]
-name     = "张三"
+name     = "zhang"
 password = "CHANGE-ME-zhang-password"
 
 # -----------------------------------------------------------------------------
 # LIMITS - these protect the relay process only.
 #
-# max_commander is the number of live commander/operator connections to THIS
-# relay (CLI, MCP, and each open WebUI PTY terminal holds one). It is NOT the
-# number of shells a client may run.
+# max_commander limits distinct commander CONSOLES, not sockets. One WebUI
+# process is one console no matter how many PTY terminals it opens; each CLI or
+# MCP process is its own console. Old commanders without a console id fall
+# back to one-console-per-socket.
+#
+# max_commander_conns is the raw socket cap for the commander plane. It stops
+# one console (or an unauthenticated dialer) from exhausting relay resources
+# while still allowing that console to open many terminals.
 #
 # max_shell is a different, client-side limit: it is compiled into the client
 # with `builder.py client --max-shell N` (0 = unlimited) and enforced by the
-# client itself. Changing max_shell does not affect max_commander, and vice
-# versa.
+# client itself. Changing max_shell does not affect either relay limit, and
+# vice versa.
 # 0 means unlimited everywhere.
 # -----------------------------------------------------------------------------
 [limits]
-max_commander      = 10       # concurrent commander connections (not shells)
-max_clients        = 2000     # registered client connections (one per transport)
-max_sessions_total = 0        # relay sessions on this server
-open_shell_timeout = 5        # seconds to wait for OPEN -> SESSION_ACCEPT
+max_commander       = 10      # concurrent operator consoles (not terminals)
+max_commander_conns = 200     # raw commander sockets (all terminals included)
+max_clients         = 2000    # registered client connections (one per transport)
+max_sessions_total  = 0       # relay sessions on this server
+open_shell_timeout  = 5       # seconds to wait for OPEN -> SESSION_ACCEPT
 
 # -----------------------------------------------------------------------------
 # LOGGING - empty folder means write nothing.

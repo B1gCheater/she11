@@ -16,7 +16,7 @@ type ListenEntry struct {
 }
 
 // CommanderCredential is one accepted commander password. Name is a free-form
-// UTF-8 alias used only for logging and maintenance (e.g. "tom", "张三").
+// UTF-8 alias used only for logging and maintenance (e.g. "tom", "zhang").
 type CommanderCredential struct {
 	Name     string `toml:"name"`
 	Password string `toml:"password"`
@@ -44,10 +44,11 @@ type Config struct {
 		WrongBanSeconds   int                   `toml:"wrong_ban_seconds"`
 	} `toml:"auth"`
 	Limits struct {
-		MaxCommander     int `toml:"max_commander"`
-		MaxClients       int `toml:"max_clients"`
-		MaxSessionsTotal int `toml:"max_sessions_total"`
-		OpenShellTimeout int `toml:"open_shell_timeout"`
+		MaxCommander      int `toml:"max_commander"`       // distinct operator consoles
+		MaxCommanderConns int `toml:"max_commander_conns"` // raw commander sockets
+		MaxClients        int `toml:"max_clients"`
+		MaxSessionsTotal  int `toml:"max_sessions_total"`
+		OpenShellTimeout  int `toml:"open_shell_timeout"`
 	} `toml:"limits"`
 	Log struct {
 		Folder      string `toml:"folder"`

@@ -34,9 +34,10 @@ timeout    = 10          # per-step seconds: dial, handshake, roster, OPEN, clos
 server     = ""          # default relay selector: [[server]] name, addr, or PASS:ADDR
 
 [[server]]               # multiple entries allowed, tried in config order
-name     = "relay-1"
-addr     = "relay.example.com:2079"
-password = "<commander password>"
+name      = "relay-1"
+addr      = "relay.example.com:2079"
+password  = "<commander password>"
+transport = "auto"       # optional per-relay override: auto|udp|tcp; empty = inherit [general]
 
 [mcp]
 listen = "127.0.0.1:8899"   # http mode only
@@ -45,6 +46,7 @@ token  = "<bearer token>"   # http mode only; empty = no auth
 
 Known facts:
 
+- Each `[[server]]` may pin its own transport (`auto`, `udp` or `tcp`). Omit it or leave it empty to inherit `[general] transport`; this lets one relay use QUIC while another is forced over TLS/TCP.
 - With zero `[[server]]` entries, MCP startup fails immediately (exit 2).
 - `ip_protocol` controls only commander -> relay dialing. It is a deployment setting, not an MCP tool parameter; change it in TOML or with `--ip-protocol` and restart the process.
 - The `[mcp] mode` field is **ignored**: MCP mode must be started with the `--mcp` flag.

@@ -18,6 +18,9 @@ type ServerConf struct {
 	Name     string `toml:"name"`
 	Addr     string `toml:"addr"`
 	Password string `toml:"password"`
+	// Transport optionally overrides [general] transport for this relay:
+	// "auto", "udp" or "tcp". Empty inherits the global setting.
+	Transport string `toml:"transport"`
 }
 
 // Config mirrors demo/05_she11_commander.toml.
@@ -53,6 +56,15 @@ type Config struct {
 	// preserveSet records whether transfer.preserve was present in the file, so
 	// Defaults can tell "absent" (true) from an explicit false.
 	preserveSet bool
+}
+
+// EffectiveTransport returns the transport a relay should be dialed with:
+// its own override when set, otherwise the global default.
+func (s ServerConf) EffectiveTransport(fallback string) string {
+	if s.Transport != "" {
+		return s.Transport
+	}
+	return fallback
 }
 
 // Defaults fills zero values.
@@ -101,6 +113,13 @@ func (c *Config) Validate() error {
 	}
 	if _, err := filetransfer.ParseZstdLevel(c.Transfer.ZstdLevel); err != nil {
 		return fmt.Errorf("transfer.zstd_level: %w", err)
+	}
+	for _, srv := range c.Servers {
+		switch srv.Transport {
+		case "", "auto", "udp", "tcp":
+		default:
+			return fmt.Errorf("server %q transport must be auto, udp or tcp (or empty to inherit general.transport)", srv.Name)
+		}
 	}
 	switch c.Transfer.Symlinks {
 	case "skip", "keep":

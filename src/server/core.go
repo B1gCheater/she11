@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -41,6 +42,7 @@ type commanderHandle struct {
 	ctl      *frame.Control
 	observed string
 	alias    string // UTF-8 alias of the matched credential, for logs
+	console  string // operator console id (one per WebUI/CLI/MCP process)
 	authed   atomic.Bool
 }
 
@@ -80,10 +82,16 @@ type Server struct {
 	failMu   sync.Mutex
 	failByIP map[string]*ipRec
 
-	sessionsTotal atomic.Int32
-	commanders    atomic.Int32 // live commander connections (authed or not)
-	started       time.Time
-	listeners     []transport.ListenerHandle
+	sessionsTotal  atomic.Int32
+	commanderConns atomic.Int32 // raw live commander sockets (authed or not)
+	started        time.Time
+	listeners      []transport.ListenerHandle
+
+	// consoles counts live sockets per operator console. max_commander limits
+	// the number of distinct consoles, not sockets, so one WebUI with many
+	// terminals is a single commander.
+	cmdrMu   sync.Mutex
+	consoles map[string]int
 }
 
 // New creates the server with a prebuilt server tls.Config.
@@ -96,6 +104,7 @@ func New(cfg Config, tlsCfg *tls.Config, logger *Logger) *Server {
 		relays:   map[string]*relay{},
 		pending:  map[string]chan *proto.Envelope{},
 		failByIP: map[string]*ipRec{},
+		consoles: map[string]int{},
 		started:  time.Now(),
 	}
 }
@@ -469,11 +478,11 @@ func (s *Server) serveCommander(conn transport.Conn, ctl *frame.Control) {
 		conn.CloseWithError(4, "banned")
 		return
 	}
-	if !s.reserveCommanderSlot() {
-		conn.CloseWithError(5, "too many commanders")
+	if !s.reserveCommanderConn() {
+		conn.CloseWithError(5, "too many commander connections")
 		return
 	}
-	defer s.commanders.Add(-1)
+	defer s.commanderConns.Add(-1)
 	cmdr := &commanderHandle{conn: conn, ctl: ctl, observed: conn.RemoteAddr().String()}
 	if err := ctl.Send(proto.THelloAck, proto.HelloAck{
 		ServerName: s.cfg.Identity.Name,
@@ -496,11 +505,29 @@ func (s *Server) serveCommander(conn transport.Conn, ctl *frame.Control) {
 		s.log.Printf("commander auth FAILED from %s", ip)
 		return
 	}
+	consoleKey := strings.TrimSpace(auth.Console)
+	if consoleKey == "" {
+		// Older commanders have no console id: keep the historical behaviour
+		// where every socket counts as its own commander.
+		consoleKey = "anon-" + randSid()
+	}
+	releaseConsole, ok := s.acquireConsole(consoleKey)
+	if !ok {
+		_ = ctl.Send(proto.TAuthResult, proto.AuthResult{
+			OK:     false,
+			Reason: fmt.Sprintf("too many commander consoles (max %d)", s.cfg.Limits.MaxCommander),
+		})
+		conn.CloseWithError(5, "too many commanders")
+		s.log.Printf("commander %q console=%s rejected: console limit reached", alias, consoleKey)
+		return
+	}
+	defer releaseConsole()
 	s.clearFail(ip)
 	_ = ctl.Send(proto.TAuthResult, proto.AuthResult{OK: true})
 	cmdr.alias = alias
+	cmdr.console = consoleKey
 	cmdr.authed.Store(true)
-	s.log.Printf("commander %q authed from %s", alias, cmdr.observed)
+	s.log.Printf("commander %q console=%s authed from %s", alias, consoleKey, cmdr.observed)
 
 	for {
 		env, err := ctl.Recv()
@@ -551,23 +578,51 @@ func (s *Server) serveCommander(conn transport.Conn, ctl *frame.Control) {
 	}
 }
 
-// reserveCommanderSlot limits live commander connections, not relay sessions.
-// The compare-and-swap keeps the check and the increment atomic so concurrent
-// dials cannot all slip past the limit.
-func (s *Server) reserveCommanderSlot() bool {
-	limit := s.cfg.Limits.MaxCommander
-	if limit <= 0 {
-		return true
-	}
+// reserveCommanderConn enforces the raw socket cap. It protects the relay
+// from a single console (or an unauthenticated dialer) opening unbounded
+// connections. 0 means unlimited.
+func (s *Server) reserveCommanderConn() bool {
+	limit := s.cfg.Limits.MaxCommanderConns
 	for {
-		n := s.commanders.Load()
-		if int(n) >= limit {
+		n := s.commanderConns.Load()
+		if limit > 0 && int(n) >= limit {
 			return false
 		}
-		if s.commanders.CompareAndSwap(n, n+1) {
+		if s.commanderConns.CompareAndSwap(n, n+1) {
 			return true
 		}
 	}
+}
+
+// acquireConsole registers one socket for consoleKey. A console may hold many
+// sockets (one per WebUI terminal); max_commander limits distinct consoles.
+// The returned function must be called exactly once when the socket closes.
+func (s *Server) acquireConsole(consoleKey string) (func(), bool) {
+	s.cmdrMu.Lock()
+	if n := s.consoles[consoleKey]; n > 0 {
+		s.consoles[consoleKey] = n + 1
+		s.cmdrMu.Unlock()
+		return func() { s.releaseConsole(consoleKey) }, true
+	}
+	limit := s.cfg.Limits.MaxCommander
+	if limit > 0 && len(s.consoles) >= limit {
+		s.cmdrMu.Unlock()
+		return nil, false
+	}
+	s.consoles[consoleKey] = 1
+	s.cmdrMu.Unlock()
+	return func() { s.releaseConsole(consoleKey) }, true
+}
+
+func (s *Server) releaseConsole(consoleKey string) {
+	s.cmdrMu.Lock()
+	defer s.cmdrMu.Unlock()
+	n := s.consoles[consoleKey]
+	if n <= 1 {
+		delete(s.consoles, consoleKey)
+		return
+	}
+	s.consoles[consoleKey] = n - 1
 }
 
 func (s *Server) sendClientList(cmdr *commanderHandle) {

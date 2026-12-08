@@ -3,6 +3,7 @@ package proto
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -100,5 +101,34 @@ func TestModeAndCapabilityValuesAreStable(t *testing.T) {
 		if got != want {
 			t.Fatalf("constant %q changed to %q", want, got)
 		}
+	}
+}
+
+// TestAuthConsoleRoundTrip pins the optional console id added for
+// console-based commander limits. Older peers must still decode an Auth
+// without the field, and older relays simply ignore the extra key.
+func TestAuthConsoleRoundTrip(t *testing.T) {
+	auth := Auth{Password: "pw", Console: "0123456789abcdef"}
+	raw, err := json.Marshal(auth)
+	if err != nil {
+		t.Fatalf("marshal auth: %v", err)
+	}
+	if !strings.Contains(string(raw), `"console":"0123456789abcdef"`) {
+		t.Fatalf("console id missing from wire form: %s", raw)
+	}
+	var back Auth
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatalf("unmarshal auth: %v", err)
+	}
+	if back.Password != auth.Password || back.Console != auth.Console {
+		t.Fatalf("auth round-trip = %+v, want %+v", back, auth)
+	}
+
+	var legacy Auth
+	if err := json.Unmarshal([]byte(`{"password":"pw"}`), &legacy); err != nil {
+		t.Fatalf("legacy auth without console: %v", err)
+	}
+	if legacy.Console != "" {
+		t.Fatalf("legacy auth console = %q, want empty", legacy.Console)
 	}
 }

@@ -169,6 +169,11 @@ type HelloAck struct {
 // Auth carries the commander password (inside TLS).
 type Auth struct {
 	Password string `json:"password"`
+	// Console identifies the operator console process. One WebUI/CLI/MCP
+	// process keeps a single id across all of its connections, so a relay can
+	// count "how many operators are connected" instead of "how many sockets".
+	// Empty means an older commander that predates this field.
+	Console string `json:"console,omitempty"`
 }
 
 // AuthResult answers an Auth.

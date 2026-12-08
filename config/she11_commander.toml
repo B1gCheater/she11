@@ -69,6 +69,10 @@ addr     = "relay.invalid:2079"
 # Must match one of the relay's [[auth.commander]] passwords (or the legacy
 # auth.commander_password). Use the one assigned to this operator.
 password = "CHANGE-ME-commander-password"
+# Optional per-relay transport override: auto | udp | tcp.
+# Empty or omitted inherits [general] transport, so one relay can be forced
+# over QUIC while another is forced over TLS/TCP.
+# transport = "udp"
 
 # Add more relays the same way:
 # [[server]]

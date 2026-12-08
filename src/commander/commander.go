@@ -290,7 +290,7 @@ func (c *Commander) authConn(conn transport.Conn, st transport.Stream, password 
 	if err != nil {
 		return nil, false, fmt.Errorf("invalid hello_ack: %w", err)
 	}
-	if err := ctl.Send(proto.TAuth, proto.Auth{Password: password}); err != nil {
+	if err := ctl.Send(proto.TAuth, proto.Auth{Password: password, Console: consoleID}); err != nil {
 		return nil, false, err
 	}
 	env, err = ctl.Recv()
@@ -411,7 +411,8 @@ func (c *Commander) connectAll(servers []ServerConf, protoKind string) ([]*liveC
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			lc, err := c.dialAuth(servers[i].Addr, servers[i].Password, protoKind)
+			kind := servers[i].EffectiveTransport(protoKind)
+			lc, err := c.dialAuth(servers[i].Addr, servers[i].Password, kind)
 			if err != nil {
 				errs[i] = err
 				return
