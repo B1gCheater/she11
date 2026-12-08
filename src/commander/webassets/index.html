@@ -149,13 +149,11 @@
       <div class="focus-header">
         <div class="focus-left">
           <span class="focus-title" id="focusAliasTitle">—</span>
-          <span class="pill mono" id="focusIdPill">—</span>
-          <span class="pill accent mono" id="focusViaPill">—</span>
         </div>
         <div class="focus-right">
           <div class="segmented" id="focusModeSwitch">
-            <button data-fmode="terminal" class="active">专注终端 (PTY)</button>
-            <button data-fmode="files">文件管理</button>
+            <button data-fmode="terminal" class="active">终端</button>
+            <button data-fmode="files">文件</button>
           </div>
           <button class="icon-btn" id="toggleFocusDrawerBtn" title="显示/隐藏节点详情与别名编辑">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
@@ -165,24 +163,23 @@
       <div class="focus-body">
         <div class="focus-main" id="focusMain">
           <div class="focus-pane active" data-fpane="terminal">
-            <div class="term-bar">
-              <div class="term-tabs" id="focusTermTabs"></div>
+            <div class="term-bar term-bar-left">
               <div class="term-actions">
+                <button class="btn primary sm" id="focusNewShellBtn">+ 新建终端</button>
+                <select class="select" id="focusShellSelect"></select>
                 <span class="zoom-group">
                   <button class="btn sm" id="termZoomOut" title="缩小终端字体">−</button>
                   <input class="input mono zoom-input" id="termZoomInput" value="100" title="终端字体缩放百分比（50–300）">
                   <button class="btn sm" id="termZoomIn" title="放大终端字体">+</button>
                 </span>
-                <select class="select" id="focusShellSelect"></select>
-                <button class="btn primary sm" id="focusNewShellBtn">+ 新标签</button>
-                <button class="btn sm" id="focusCtrlCBtn">Ctrl+C</button>
-                <button class="btn danger sm" id="focusCloseShellBtn">关闭会话</button>
               </div>
+              <span class="term-sep">|</span>
+              <div class="term-tabs" id="focusTermTabs"></div>
             </div>
             <div class="term-surface" id="focusTermSurface">
               <div class="term-empty" id="termEmpty">
                 <div class="empty-title">还没有打开终端</div>
-                <div class="empty-sub">点击右上角「+ 新标签」或下方按钮建立 PTY 会话</div>
+                <div class="empty-sub">点击左侧「+ 新建终端」或下方按钮建立 PTY 会话</div>
                 <button class="btn primary" id="termConnectBtn">连接终端</button>
               </div>
               <div id="terminalHost"></div>

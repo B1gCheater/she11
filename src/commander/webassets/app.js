@@ -31,6 +31,13 @@
     $('#toastBox').appendChild(d);
     setTimeout(() => d.remove(), 3200);
   }
+  // Windows reports users as HOST\user or DOMAIN\user. The hostname already
+  // has its own column, so the roster only needs the final segment.
+  function shortUser(name) {
+    const s = String(name || '');
+    const i = s.lastIndexOf('\\');
+    return i >= 0 ? s.slice(i + 1) : s;
+  }
   function fmtBytes(n) {
     if (!n && n !== 0) return '—';
     const u = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -88,7 +95,7 @@
           <td>${s.has_password ? '<span class="tag ok">已设置</span>' : '<span class="tag warn">未设置</span>'}</td>
           <td><span class="status ${s.enabled ? '' : 'off'}"><span class="dot"></span>${s.enabled ? '启用' : '禁用'}</span></td>
           <td class="mono" data-probe="${esc(s.id)}">—</td>
-          <td class="mono">—</td>
+          <td class="mono" data-proto="${esc(s.id)}">${esc(state.general.transport || 'auto')}</td>
           <td><input type="checkbox" data-en="${esc(s.id)}" ${s.enabled ? 'checked' : ''}></td>
           <td><div class="row-actions">
             <button class="btn sm" data-edit="${esc(s.id)}">编辑</button>
@@ -147,6 +154,8 @@
         if (!s) return;
         const cell = document.querySelector(`[data-probe="${s.id}"]`);
         if (cell) cell.innerHTML = `<span class="tag ${row.status === 'ok' ? 'ok' : 'warn'}">${esc(row.status)}</span> ${row.clients}`;
+        const protoCell = document.querySelector(`[data-proto="${s.id}"]`);
+        if (protoCell) protoCell.textContent = esc(row.protocol || 'auto');
       });
       $('#topRelayText').textContent = `${r.reachable}/${r.total} 中继在线`;
       $('#topRelayPill').className = 'pill ' + (r.reachable ? 'green' : 'red');
@@ -171,21 +180,21 @@
       if (os === 'windows' && !(c.os || '').includes('windows')) return false;
       if (os === 'linux' && (c.os || '').includes('windows')) return false;
       if (!q) return true;
-      return [c.alias, c.id, c.hostname, (c.tags || []).join(' ')].some((v) => (v || '').toLowerCase().includes(q));
+      return [c.alias, c.id, c.hostname, c.observed_addr, (c.tags || []).join(' ')].some((v) => (v || '').toLowerCase().includes(q));
     });
   }
   function renderClients() {
     const rows = filteredClients();
     $('#clientsContainer').innerHTML = rows.length ? `<div class="table-card"><table class="tbl"><thead><tr>
-      <th>别名 / ID</th><th>主机名</th><th>系统</th><th>用户</th><th>能力</th><th>中继</th><th>状态</th><th>操作</th>
+      <th>别名 / ID</th><th>主机名</th><th>系统</th><th>用户</th><th>IP</th><th>中继</th><th>状态</th><th>操作</th>
       </tr></thead><tbody>${rows.map((c) => `
         <tr>
           <td><button class="alias-btn" data-alias="${esc(c.id)}">${esc(c.alias || c.id)}</button>
             ${c.alias ? `<div class="row-sub">${esc(c.id)}</div>` : ''}</td>
           <td>${esc(c.hostname || '—')}</td>
           <td class="mono">${esc([c.os, c.arch].filter(Boolean).join('/') || '—')}</td>
-          <td class="mono">${esc(c.username || '—')}</td>
-          <td>${(c.caps || []).slice(0, 4).map((x) => `<span class="tag ${x === 'exec_pipe' ? 'ok' : ''}">${esc(x)}</span>`).join('')}</td>
+          <td class="mono">${esc(shortUser(c.username) || '—')}</td>
+          <td class="mono">${esc(c.observed_addr || '—')}</td>
           <td><span class="tag">${esc(c.via || '—')}</span></td>
           <td><span class="status ${c.online ? '' : 'off'}"><span class="dot"></span>${c.online ? '在线' : '已记录'}</span></td>
           <td><div class="row-actions">
@@ -235,8 +244,6 @@
     focusID = id;
     if (!openClientIds.includes(id)) openClientIds.push(id);
     $('#focusAliasTitle').textContent = displayName(c);
-    $('#focusIdPill').textContent = id;
-    $('#focusViaPill').textContent = 'via ' + (c.via || '—');
     renderDrawer(c);
     renderQuickFocus();
     goView('focus');
@@ -454,12 +461,7 @@
   }
   $('#focusNewShellBtn').onclick = () => { const c = clientByID(focusID); if (c) createTermSession(c); };
   $('#termConnectBtn').onclick = () => { const c = clientByID(focusID); if (c) createTermSession(c); };
-  $('#focusShellSelect').onchange = () => toast('新标签将使用所选 Shell', 'ok');
-  $('#focusCloseShellBtn').onclick = () => { if (activeTermKey) closeTermSession(activeTermKey); };
-  $('#focusCtrlCBtn').onclick = () => {
-    const sess = termSessions.get(activeTermKey);
-    if (sess && sess.ws && sess.ws.readyState === WebSocket.OPEN) sess.ws.send(new TextEncoder().encode('\x03'));
-  };
+  $('#focusShellSelect').onchange = () => toast('新建终端将使用所选 Shell', 'ok');
 
   /* ---------- files (multi-tab) ---------- */
   function fileTabsFor(cid) { return [...fileTabs.values()].filter((t) => t.cid === cid); }
