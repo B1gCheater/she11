@@ -69,6 +69,7 @@ const (
 	ModeFileStat   = "file_stat"   // structured Lstat, result as JSON on the data stream
 	ModeFileList   = "file_list"   // paginated directory listing, JSON on the data stream
 	ModeFileRead   = "file_read"   // bounded text/base64 read, JSON on the data stream
+	ModeFileRoots  = "file_roots"  // filesystem roots (drives), JSON on the data stream
 	ModeFileDelete = "file_delete" // remove a file or directory tree, JSON result on the data stream
 	ModeFileMkdir  = "file_mkdir"  // create a directory tree
 	ModeFileRename = "file_rename" // rename a path on the client
@@ -87,8 +88,9 @@ const (
 
 // File kinds carried in an Open/OpenResult for file transfer.
 const (
-	KindFile = "file"
-	KindDir  = "dir"
+	KindFile  = "file"
+	KindDir   = "dir"
+	KindDrive = "drive"
 )
 
 // Capability and feature strings. These are additive: an absent string means
@@ -109,6 +111,7 @@ const (
 	CapFileInspect = "file_inspect" // structured stat/list/read (file_list, file_stat, file_read)
 	CapFileDelete  = "file_delete"  // file_delete (files and directory trees)
 	CapFileOps     = "file_ops"     // file_mkdir / file_rename / file_copy / file_move
+	CapFileRoots   = "file_roots"   // file_roots (drive/root listing)
 
 	// Relay features, advertised in HelloAck.Features. A commander must not
 	// send fields a relay cannot forward: an old relay decodes Open into a

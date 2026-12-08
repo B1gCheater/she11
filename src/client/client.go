@@ -50,6 +50,7 @@ func clientCaps() []string {
 		proto.CapFileInspect,
 		proto.CapFileDelete,
 		proto.CapFileOps,
+		proto.CapFileRoots,
 	}
 }
 
@@ -563,7 +564,7 @@ func (c *Client) startSession(o proto.OpenSession, stm transport.Stream, ctl *fr
 	case proto.ModeFilePut:
 		c.runFilePut(o, stm, ctl, state)
 		return
-	case proto.ModeFileStat, proto.ModeFileList, proto.ModeFileRead:
+	case proto.ModeFileStat, proto.ModeFileList, proto.ModeFileRead, proto.ModeFileRoots:
 		c.runFileInspect(o, stm, ctl, state)
 		return
 	case proto.ModeFileDelete:

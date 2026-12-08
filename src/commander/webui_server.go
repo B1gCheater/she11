@@ -177,6 +177,7 @@ func (w *WebUI) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/files/list", w.handleFileList)
 	mux.HandleFunc("GET /api/files/stat", w.handleFileStat)
 	mux.HandleFunc("GET /api/files/read", w.handleFileRead)
+	mux.HandleFunc("GET /api/files/roots", w.handleFileRoots)
 	mux.HandleFunc("POST /api/files/delete", w.handleFileDelete)
 	mux.HandleFunc("POST /api/files/mkdir", w.handleFileOp(proto.ModeFileMkdir))
 	mux.HandleFunc("POST /api/files/rename", w.handleFileOp(proto.ModeFileRename))

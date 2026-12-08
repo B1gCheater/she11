@@ -171,7 +171,7 @@ No arguments. Read-only; partial relay failures are reported alongside rows inst
 | `clients[].id` | 8-char device id |
 | `clients[].hostname` / `os` / `arch` / `username` / `via` | Metadata; `via` = identity name of the relay that reported the row (not the transport; all relays in `relays[]`) |
 | `clients[].shells[]` | Available shells on that device, best first |
-| `clients[].caps[]` | `exec_pipe`, `exec_cwd_env`, `exec_split_stderr`, `file`, `file_dir`, `file_zstd`, `file_gzip`, `file_inspect` (structured stat/list/read). Empty = old client; absence always means "not supported", never "assume yes" |
+| `clients[].caps[]` | `exec_pipe`, `exec_cwd_env`, `exec_split_stderr`, `file`, `file_dir`, `file_zstd`, `file_gzip`, `file_inspect` (structured stat/list/read), `file_roots` (drive/root listing; WebUI `This PC`). Empty = old client; absence always means "not supported", never "assume yes" |
 | `clients[].sightings` / `relays[]` | How many relays see it / which ones |
 | `clients[].active_sessions` / `max_shell` | Current sessions / client-side cap (`0` = unlimited) |
 | `total` | Device count |

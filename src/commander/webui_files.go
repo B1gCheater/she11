@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -295,7 +294,10 @@ func (w *WebUI) handleFileDownload(rw http.ResponseWriter, r *http.Request) {
 	case proto.CompressGzip:
 		ext = ".gz"
 	}
-	name := filepath.Base(filepath.Clean(remote))
+	name := remoteBaseName(remote)
+	if name == "" {
+		name = "download"
+	}
 	contentType := "application/octet-stream"
 	if isDir {
 		name += ".tar" + ext
@@ -307,7 +309,7 @@ func (w *WebUI) handleFileDownload(rw http.ResponseWriter, r *http.Request) {
 	}
 	opts.Writer = stream
 	rw.Header().Set("Content-Type", contentType)
-	rw.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+	rw.Header().Set("Content-Disposition", attachmentDisposition(name))
 	rw.Header().Set("X-She11-Job", jobID)
 
 	progress := func(done, total int64) {
@@ -392,4 +394,26 @@ func (w *WebUI) handleFileUpload(rw http.ResponseWriter, r *http.Request) {
 		j.Status, j.Done, j.SHA256 = "done", res.Bytes, res.SHA256
 	})
 	writeJSON(rw, http.StatusOK, map[string]interface{}{"ok": true, "result": res, "job": jobID})
+}
+
+// handleFileRoots lists the client's filesystem entry points (drive letters
+// on Windows) for the WebUI's "This PC" view.
+func (w *WebUI) handleFileRoots(rw http.ResponseWriter, r *http.Request) {
+	clientID := r.URL.Query().Get("client_id")
+	if clientID == "" {
+		writeAPIError(rw, http.StatusBadRequest, fmt.Errorf("client_id is required"))
+		return
+	}
+	_, c, servers, kind := w.fileCtx(r)
+	_, data, err := c.inspectFile(servers, clientID, proto.ModeFileRoots, "",
+		InspectOptions{ProtoKind: kind, Context: r.Context()})
+	if err != nil {
+		writeAPIError(rw, http.StatusBadRequest, err)
+		return
+	}
+	var payload interface{}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		payload = map[string]interface{}{"raw": string(data)}
+	}
+	writeJSON(rw, http.StatusOK, map[string]interface{}{"ok": true, "result": payload})
 }

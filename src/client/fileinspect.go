@@ -14,7 +14,8 @@ import (
 // isInspectMode reports whether a session is a read-only structured
 // inspection. Like file transfers, these never occupy a max-shell slot.
 func isInspectMode(mode string) bool {
-	return mode == proto.ModeFileStat || mode == proto.ModeFileList || mode == proto.ModeFileRead
+	return mode == proto.ModeFileStat || mode == proto.ModeFileList || mode == proto.ModeFileRead ||
+		mode == proto.ModeFileRoots
 }
 
 // runFileDelete handles a destructive file operation. The client never
@@ -126,7 +127,7 @@ func (c *Client) runFileInspect(o proto.OpenSession, stm transport.Stream, ctl *
 			SessionID: o.SessionID, Code: code, Reason: reason})
 		_ = stm.Close()
 	}
-	if o.Path == "" {
+	if o.Path == "" && o.Mode != proto.ModeFileRoots {
 		reject(proto.CodeProtoMismatch, "inspection mode requires a path")
 		return
 	}
@@ -159,6 +160,14 @@ func (c *Client) runFileInspect(o proto.OpenSession, stm transport.Stream, ctl *
 			return
 		}
 		kind, size, payload = res.Kind, res.Bytes, res
+	case proto.ModeFileRoots:
+		res, err := fileinspect.Roots()
+		if err != nil {
+			code, reason := inspectErrorCode(err)
+			reject(code, reason)
+			return
+		}
+		kind, payload = fileinspect.KindDrive, res
 	default:
 		reject(proto.CodeProtoMismatch, "unknown inspection mode "+o.Mode)
 		return

@@ -18,6 +18,7 @@ const (
 	KindDir     = "dir"
 	KindSymlink = "symlink"
 	KindSpecial = "special"
+	KindDrive   = "drive"
 )
 
 const (

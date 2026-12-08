@@ -409,6 +409,21 @@
   const fileTabs = new Map(); // key -> {key, cid, path}
   let activeFileKey = '';
   let fileSeq = 0;
+  const PC_ROOT = '@pc'; // virtual "This PC" root, only used by the WebUI
+  let pcView = false;
+  function windowsClient(cid) {
+    const c = clientByID(cid || focusID);
+    return !!(c && (c.os || '').toLowerCase() === 'windows');
+  }
+  function defaultBrowsePath(cid) { return windowsClient(cid) ? PC_ROOT : '/'; }
+  function setPcMode(on) {
+    ['fileMkdirBtn', 'filePasteBtn', 'focusUploadBtn'].forEach((id) => {
+      const el = $('#' + id);
+      if (el) { el.disabled = on; el.title = on ? 'Select a drive first' : ''; }
+    });
+    const chk = $('#filePasteOverwrite');
+    if (chk) chk.disabled = on;
+  }
 
   function shellOptions() {
     const c = clientByID(focusID);
@@ -587,8 +602,10 @@
     $('#fileTabs').innerHTML = list.map((t) => {
       const dirty = t.kind === 'edit' && t.dirty && t.dirty.size ? '<span class="tab-dot" title="Unsaved changes">●</span>' : '';
       const icon = t.kind === 'edit' ? '✎ ' : '';
-      return `<span class="term-tab ${t.key === activeFileKey ? 'active' : ''}" data-ftab="${t.key}" title="${esc(t.path)}">
-      ${icon}${esc(fileBaseName(t.path))} #${t.seq}${dirty}<span class="x" data-fclose="${t.key}">×</span></span>`;
+      const label = t.path === PC_ROOT ? 'This PC' : fileBaseName(t.path);
+      const tip = t.path === PC_ROOT ? 'This PC' : t.path;
+      return `<span class="term-tab ${t.key === activeFileKey ? 'active' : ''}" data-ftab="${t.key}" title="${esc(tip)}">
+      ${icon}${esc(label)} #${t.seq}${dirty}<span class="x" data-fclose="${t.key}">×</span></span>`;
     }).join('') || '<span class="term-tab">No tabs</span>';
     $$('[data-ftab]').forEach((el) => (el.onclick = () => activateFileTab(el.dataset.ftab)));
     $$('[data-fclose]').forEach((el) => (el.onclick = (ev) => { ev.stopPropagation(); closeFileTab(el.dataset.fclose); }));
@@ -614,7 +631,7 @@
   }
   function createFileTab(cid, path) {
     const key = `f${++fileSeq}`;
-    fileTabs.set(key, { key, cid, kind: 'browse', path: path || '/', seq: fileSeq });
+    fileTabs.set(key, { key, cid, kind: 'browse', path: path || defaultBrowsePath(cid), seq: fileSeq });
     activateFileTab(key);
     return key;
   }
@@ -630,37 +647,77 @@
       activeFileKey = '';
       const list = fileTabsFor(focusID);
       if (list.length) activateFileTab(list[list.length - 1].key);
-      else createFileTab(focusID, '/');
+      else createFileTab(focusID, defaultBrowsePath(focusID));
     } else {
       renderFileTabs();
     }
   }
   function ensureFileTab(cid) {
+    const def = defaultBrowsePath(cid);
     const list = fileTabsFor(cid);
-    if (list.length) activateFileTab(list[list.length - 1].key);
-    else createFileTab(cid, '/');
+    if (list.length) {
+      const t = list[list.length - 1];
+      // A Windows client's initial POSIX-looking tab is replaced by the
+      // drive picker; a real user-selected path is left alone.
+      if (t.kind === 'browse' && t.path === '/' && def === PC_ROOT) t.path = PC_ROOT;
+      activateFileTab(t.key);
+    } else {
+      createFileTab(cid, def);
+    }
   }
 
   async function loadFiles(path) {
     if (!focusID) return;
     const tab = activeFileTab();
     if (!tab || tab.cid !== focusID || tab.kind !== 'browse') return;
-    if (path !== undefined) tab.path = path || '/';
+    if (path !== undefined) tab.path = path || defaultBrowsePath(focusID);
     const cur = tab.path;
     const reqKey = tab.key;
+    const pc = cur === PC_ROOT;
     renderFileTabs();
-    const segs = cur.split('/').filter(Boolean);
-    $('#focusCrumbs').innerHTML = [`<span class="crumb ${segs.length ? '' : 'cur'}" data-crumb="/">/</span>`]
-      .concat(segs.map((s, i) => `<span class="crumb ${i === segs.length - 1 ? 'cur' : ''}" data-crumb="/${segs.slice(0, i + 1).join('/')}">${esc(s)}</span>`)).join('');
+    setPcMode(pc);
+
+    let crumbs = [];
+    if (pc) {
+      crumbs = [`<span class="crumb cur" data-crumb="${PC_ROOT}">This PC</span>`];
+    } else {
+      const parts = pathParts(cur);
+      if (windowsClient()) crumbs.push(`<span class="crumb" data-crumb="${PC_ROOT}">This PC</span>`);
+      let acc = parts.root;
+      crumbs.push(`<span class="crumb ${parts.parts.length ? '' : 'cur'}" data-crumb="${esc(parts.root)}">${esc(parts.root)}</span>`);
+      parts.parts.forEach((seg, i) => {
+        acc = joinRemote(acc, seg);
+        crumbs.push(`<span class="crumb ${i === parts.parts.length - 1 ? 'cur' : ''}" data-crumb="${esc(acc)}">${esc(seg)}</span>`);
+      });
+    }
+    $('#focusCrumbs').innerHTML = crumbs.join('');
     $$('[data-crumb]').forEach((el) => (el.onclick = () => loadFiles(el.dataset.crumb)));
+    if (pc) $('#focusFilePreview').textContent = 'Select a drive to browse.';
+    else if (pcView) $('#focusFilePreview').textContent = 'Double-click a text file, or use the Actions menu to Edit, to open the editor.';
+    pcView = pc;
+
     try {
-      const r = await api(`/api/files/list?client_id=${encodeURIComponent(focusID)}&path=${encodeURIComponent(cur)}`);
+      const r = pc
+        ? await api('/api/files/roots?client_id=' + encodeURIComponent(focusID))
+        : await api(`/api/files/list?client_id=${encodeURIComponent(focusID)}&path=${encodeURIComponent(cur)}`);
       // Ignore a late response if the user switched tabs/paths meanwhile.
       if (activeFileKey !== reqKey || tab.path !== cur) return;
       const res = r.result || {};
-      const entries = Array.isArray(res.entries) ? res.entries : [];
-      $('#focusFileRows').innerHTML = entries.map((e) => `
-        <tr>
+      const entries = pc ? (Array.isArray(res.roots) ? res.roots : []) : (Array.isArray(res.entries) ? res.entries : []);
+      if (pc && !entries.length) {
+        $('#focusFileRows').innerHTML = '<tr><td colspan="6" class="dim">No drives reported by this client.</td></tr>';
+        return;
+      }
+      $('#focusFileRows').innerHTML = entries.map((e) => {
+        if (pc || e.kind === 'drive') {
+          const label = e.label ? `<span class="dim"> ${esc(e.label)}</span>` : '';
+          const size = e.total ? `${fmtBytes(e.free)} free / ${fmtBytes(e.total)}` : '-';
+          return `<tr>
+            <td><div class="fname"><span>💽</span><button class="alias-btn" data-dir="${esc(e.path)}">${esc(e.name)}</button>${label}</div></td>
+            <td>drive</td><td class="mono">${esc(size)}</td><td class="mono">-</td><td class="mono">-</td><td></td>
+          </tr>`;
+        }
+        return `<tr>
           <td><div class="fname"><span>${e.kind === 'dir' ? '📁' : e.kind === 'symlink' ? '🔗' : '📄'}</span>
             ${e.kind === 'dir'
               ? `<button class="alias-btn" data-dir="${esc(e.path)}">${esc(e.name)}</button>`
@@ -670,7 +727,8 @@
           <td><div class="row-actions">
             <button class="icon-btn" data-menu="${esc(e.path)}" data-kind="${esc(e.kind)}" title="Actions">⚙️</button>
           </div></td>
-        </tr>`).join('');
+        </tr>`;
+      }).join('');
       $$('[data-dir]').forEach((el) => (el.onclick = () => loadFiles(el.dataset.dir)));
       $$('[data-open]').forEach((el) => (el.ondblclick = () => createEditorTab(focusID, el.dataset.open)));
       $$('[data-menu]').forEach((el) => (el.onclick = (ev) => openFileMenu(ev, el.dataset.menu, el.dataset.kind)));
@@ -1105,18 +1163,41 @@
   }
   function lastBrowsePath() {
     const list = [...fileTabs.values()].filter((t) => t.cid === focusID && t.kind === 'browse');
-    return list.length ? list[list.length - 1].path : '/';
+    return list.length ? list[list.length - 1].path : defaultBrowsePath(focusID);
+  }
+  function stripTrailingSep(p) {
+    const s = String(p || '');
+    if (!s) return '/';
+    if (/^[A-Za-z]:$/.test(s)) return s + '\\';
+    if (/^[A-Za-z]:[\\/]$/.test(s)) return s;
+    return s.replace(/[\\/]+$/, '') || '/';
+  }
+  function pathParts(p) {
+    const s = String(p || '');
+    if (/^[A-Za-z]:([\\/]|$)/.test(s)) {
+      return { root: s.slice(0, 2) + '\\', parts: s.slice(2).split(/[\\/]+/).filter(Boolean) };
+    }
+    if (s.startsWith('\\\\')) {
+      const rest = s.replace(/^\\\\+/, '').split(/[\\/]+/).filter(Boolean);
+      const share = rest.slice(0, 2);
+      return { root: share.length ? '\\\\' + share.join('\\') + '\\' : '\\\\', parts: rest.slice(2) };
+    }
+    return { root: '/', parts: s.split('/').filter(Boolean) };
   }
   function currentDir() {
     const t = activeFileTab();
     const p = (t && t.kind === 'browse') ? t.path : lastBrowsePath();
-    return p.replace(/[\\/]+$/, '') || '/';
+    if (p === PC_ROOT) return PC_ROOT;
+    return stripTrailingSep(p);
   }
   function baseName(p) {
     return String(p || '').split(/[\\/]/).filter(Boolean).pop() || 'item';
   }
   function joinRemote(dir, name) {
-    return dir === '/' ? '/' + name : dir.replace(/[\\/]+$/, '') + '/' + name;
+    if (/^[A-Za-z]:[\\/]$/.test(dir)) return dir + name;
+    if (dir === '/') return '/' + name;
+    const sep = dir.includes('\\') ? '\\' : '/';
+    return dir.replace(/[\\/]+$/, '') + sep + name;
   }
   function hideFileMenu() {
     $('#fileCtxMenu').classList.add('hidden');
@@ -1146,7 +1227,7 @@
           hint: 'The file stays in the same directory.', confirmText: 'Rename',
         });
         if (!next) return;
-        const dir = path.replace(/[\\/]([^\\/]*)$/, '') || '/';
+        const dir = stripTrailingSep(path.replace(/[\\/]([^\\/]*)$/, ''));
         await api(fileOpURL('rename', path, joinRemote(dir, next), $('#filePasteOverwrite').checked), { method: 'POST' });
         toast('Renamed to ' + next, 'ok');
       }
@@ -1173,12 +1254,13 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideFileMenu(); });
 
   function isAbsoluteRemotePath(p) {
-    return p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\');
+    return p.startsWith('/') || /^[A-Za-z]:([\\/]|$)/.test(p) || p.startsWith('\\\\');
   }
   function openDirModal() {
     if (!focusID) return;
     const input = $('#dirModalInput');
-    input.value = currentDir();
+    const cur = currentDir();
+    input.value = cur === PC_ROOT ? (windowsClient() ? 'C:\\' : '/') : cur;
     $('#dirModal').classList.add('open');
     setTimeout(() => { input.focus(); input.select(); }, 0);
   }
@@ -1187,8 +1269,17 @@
     const input = $('#dirModalInput');
     let p = input.value.trim();
     if (!p) { toast('Enter a directory path', 'err'); input.focus(); return; }
-    if (!isAbsoluteRemotePath(p)) p = joinRemote(currentDir(), p);
+    if (!isAbsoluteRemotePath(p)) {
+      const base = currentDir();
+      if (base === PC_ROOT) {
+        toast('Enter an absolute path, for example D:\\folder', 'err');
+        input.focus();
+        return;
+      }
+      p = joinRemote(base, p);
+    }
     // Strip trailing separators, but keep filesystem roots ("/", "C:\").
+    if (/^[A-Za-z]:$/.test(p)) p += '\\';
     if (p.length > 1 && !/^[A-Za-z]:[\\/]$/.test(p)) p = p.replace(/[\\/]+$/, '');
     if (!p) p = '/';
     closeDirModal();
@@ -1237,10 +1328,10 @@
   $('#focusFileInput').onchange = async () => {
     const f = $('#focusFileInput').files[0];
     if (!f || !focusID) return;
-    const cur = (activeFileTab() || {}).path || '/';
+    const cur = currentDir();
     const remote = await askInput({
       title: 'Upload', label: 'Remote path',
-      value: cur.replace(/\/$/, '') + '/' + f.name,
+      value: joinRemote(cur, f.name),
       hint: 'Full destination path on ' + focusID + '. Only this path is asked here; the file picker stays native.',
       confirmText: 'Upload',
     });

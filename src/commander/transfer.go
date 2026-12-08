@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -141,8 +140,8 @@ func (c *Commander) transferDownload(servers []ServerConf, target, remote, local
 		return nil, errors.New("remote path is required")
 	}
 	if local == "" {
-		base := filepath.Base(strings.TrimRight(remote, "/\\"))
-		if base == "" || base == "." || base == string(filepath.Separator) {
+		base := remoteBaseName(remote)
+		if base == "" || base == "." {
 			base = "download"
 		}
 		local = base

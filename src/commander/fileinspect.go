@@ -25,7 +25,7 @@ type InspectOptions struct {
 // the client wrote on the data stream. The relay only copies bytes, so no new
 // control message is involved.
 func (c *Commander) inspectFile(servers []ServerConf, target, mode, path string, opts InspectOptions) (string, []byte, error) {
-	if strings.TrimSpace(path) == "" {
+	if mode != proto.ModeFileRoots && strings.TrimSpace(path) == "" {
 		return "", nil, codedErrorf(errCodeInvalidArgument, "path is required")
 	}
 	lc, id, caps, err := c.pickTargetInfo(servers, target, opts.ProtoKind)
@@ -33,7 +33,12 @@ func (c *Commander) inspectFile(servers []ServerConf, target, mode, path string,
 		return "", nil, err
 	}
 	defer lc.conn.CloseWithError(0, "done")
-	if !caps[proto.CapFileInspect] {
+	if mode == proto.ModeFileRoots {
+		if !caps[proto.CapFileRoots] {
+			return id, nil, codedErrorf(errCodeCapability,
+				"client does not support drive/root listing (upgrade the client); nothing was submitted")
+		}
+	} else if !caps[proto.CapFileInspect] {
 		return id, nil, codedErrorf(errCodeCapability,
 			"client does not support structured file inspection (upgrade the client); nothing was submitted")
 	}

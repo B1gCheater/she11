@@ -672,7 +672,7 @@ func (s *Server) sendServerInfo(cmdr *commanderHandle) {
 func isFileMode(mode string) bool {
 	switch mode {
 	case proto.ModeFileGet, proto.ModeFilePut,
-		proto.ModeFileStat, proto.ModeFileList, proto.ModeFileRead:
+		proto.ModeFileStat, proto.ModeFileList, proto.ModeFileRead, proto.ModeFileRoots:
 		return true
 	}
 	return false
