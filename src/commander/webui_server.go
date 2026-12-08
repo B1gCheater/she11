@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"she11/src/shared/proto"
 )
 
 // WebUI is the local human-facing HTTP surface. It shares the process with CLI
@@ -162,6 +164,11 @@ func (w *WebUI) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/files/list", w.handleFileList)
 	mux.HandleFunc("GET /api/files/stat", w.handleFileStat)
 	mux.HandleFunc("GET /api/files/read", w.handleFileRead)
+	mux.HandleFunc("POST /api/files/delete", w.handleFileDelete)
+	mux.HandleFunc("POST /api/files/mkdir", w.handleFileOp(proto.ModeFileMkdir))
+	mux.HandleFunc("POST /api/files/rename", w.handleFileOp(proto.ModeFileRename))
+	mux.HandleFunc("POST /api/files/copy", w.handleFileOp(proto.ModeFileCopy))
+	mux.HandleFunc("POST /api/files/move", w.handleFileOp(proto.ModeFileMove))
 	mux.HandleFunc("GET /api/files/download", w.handleFileDownload)
 	mux.HandleFunc("POST /api/files/upload", w.handleFileUpload)
 	mux.HandleFunc("GET /api/files/progress", w.handleJob)

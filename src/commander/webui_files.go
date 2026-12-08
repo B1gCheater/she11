@@ -135,6 +135,50 @@ func (w *WebUI) transferOptions(r *http.Request, q map[string]string) TransferOp
 	return opts
 }
 
+func (w *WebUI) handleFileDelete(rw http.ResponseWriter, r *http.Request) {
+	clientID := r.URL.Query().Get("client_id")
+	path := r.URL.Query().Get("path")
+	if clientID == "" || path == "" {
+		writeAPIError(rw, http.StatusBadRequest, fmt.Errorf("client_id and path are required"))
+		return
+	}
+	_, c, servers, kind := w.fileCtx(r)
+	res, err := c.Delete(servers, clientID, path, DeleteOptions{ProtoKind: kind, Context: r.Context()})
+	if err != nil {
+		writeAPIError(rw, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(rw, http.StatusOK, map[string]interface{}{"ok": true, "result": res})
+}
+
+// handleFileOp serves the client-local mkdir/rename/copy/move endpoints. The
+// browser never downloads anything for these operations.
+func (w *WebUI) handleFileOp(mode string) http.HandlerFunc {
+	return func(rw http.ResponseWriter, r *http.Request) {
+		clientID := r.URL.Query().Get("client_id")
+		path := r.URL.Query().Get("path")
+		dest := r.URL.Query().Get("dest")
+		if clientID == "" || path == "" {
+			writeAPIError(rw, http.StatusBadRequest, fmt.Errorf("client_id and path are required"))
+			return
+		}
+		if mode != proto.ModeFileMkdir && dest == "" {
+			writeAPIError(rw, http.StatusBadRequest, fmt.Errorf("dest is required"))
+			return
+		}
+		overwrite := r.URL.Query().Get("overwrite") == "1" || r.URL.Query().Get("overwrite") == "true"
+		_, c, servers, kind := w.fileCtx(r)
+		res, err := c.FileOp(servers, clientID, path, dest, mode, FileOpsOptions{
+			ProtoKind: kind, Context: r.Context(), Overwrite: overwrite,
+		})
+		if err != nil {
+			writeAPIError(rw, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(rw, http.StatusOK, map[string]interface{}{"ok": true, "result": res})
+	}
+}
+
 func (w *WebUI) handleFileDownload(rw http.ResponseWriter, r *http.Request) {
 	clientID := r.URL.Query().Get("client_id")
 	remote := r.URL.Query().Get("path")

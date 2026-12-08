@@ -190,8 +190,11 @@
             <div class="term-bar">
               <div class="term-tabs" id="fileTabs"></div>
               <div class="term-actions">
-                <button class="btn primary sm" id="fileNewTabBtn">+ 新标签</button>
-                <button class="btn sm" id="focusUploadBtn">上传到当前目录 (file_put)</button>
+                <button class="btn primary sm" id="fileNewTabBtn">+ 新建标签页</button>
+                <button class="btn sm" id="fileMkdirBtn">+ 新建文件夹</button>
+                <button class="btn sm" id="focusUploadBtn">上传到当前位置</button>
+                <label class="paste-opts"><input type="checkbox" id="filePasteOverwrite"> 覆盖已存在</label>
+                <button class="btn sm" id="filePasteBtn">粘贴到当前位置</button>
                 <input type="file" id="focusFileInput" hidden>
               </div>
             </div>
@@ -237,6 +240,7 @@
 </div>
 
 <div class="toasts" id="toastBox"></div>
+<div class="ctx-menu hidden" id="fileCtxMenu"></div>
 <script src="/vendor/xterm.js"></script>
 <script src="/vendor/addon-fit.js"></script>
 <script src="/app.js"></script>

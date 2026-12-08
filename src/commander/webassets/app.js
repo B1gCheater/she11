@@ -13,6 +13,7 @@
   let openClientIds = [];
   let editingServerID = null;
   let view = 'clients';
+  let fileClipboard = null; // { clientID, path, op: 'copy' | 'move' }
 
   async function api(path, opts) {
     const r = await fetch(path, opts);
@@ -535,13 +536,11 @@
           <td>${esc(e.kind)}</td><td class="mono">${fmtBytes(e.size)}</td><td class="mono">${esc(e.mode || '')}</td>
           <td class="mono">${e.mtime ? new Date(e.mtime * 1000).toLocaleString() : '—'}</td>
           <td><div class="row-actions">
-            ${e.kind === 'file' ? `<button class="btn sm" data-read="${esc(e.path)}">读取</button>` : ''}
-            <button class="btn sm" data-dl="${esc(e.path)}">下载</button>
+            <button class="icon-btn" data-menu="${esc(e.path)}" data-kind="${esc(e.kind)}" title="操作菜单">⚙️</button>
           </div></td>
         </tr>`).join('');
       $$('[data-dir]').forEach((el) => (el.onclick = () => loadFiles(el.dataset.dir)));
-      $$('[data-read]').forEach((el) => (el.onclick = () => previewFile(el.dataset.read)));
-      $$('[data-dl]').forEach((el) => (el.onclick = () => downloadFile(el.dataset.dl)));
+      $$('[data-menu]').forEach((el) => (el.onclick = (ev) => openFileMenu(ev, el.dataset.menu, el.dataset.kind)));
     } catch (e) {
       $('#focusFileRows').innerHTML = `<tr><td colspan="6" class="dim">${esc(e.message)}</td></tr>`;
     }
@@ -559,9 +558,94 @@
     document.body.appendChild(a); a.click(); a.remove();
     toast('下载已开始', 'ok');
   }
+  function currentDir() {
+    const p = (activeFileTab() || {}).path || '/';
+    return p.replace(/[\\/]+$/, '') || '/';
+  }
+  function baseName(p) {
+    return String(p || '').split(/[\\/]/).filter(Boolean).pop() || 'item';
+  }
+  function joinRemote(dir, name) {
+    return dir === '/' ? '/' + name : dir.replace(/[\\/]+$/, '') + '/' + name;
+  }
+  function hideFileMenu() {
+    $('#fileCtxMenu').classList.add('hidden');
+  }
+  function fileOpURL(op, path, dest, overwrite) {
+    let url = '/api/files/' + op + '?client_id=' + encodeURIComponent(focusID) + '&path=' + encodeURIComponent(path);
+    if (dest) url += '&dest=' + encodeURIComponent(dest);
+    if (overwrite) url += '&overwrite=1';
+    return url;
+  }
+  async function fileAction(act, path, kind) {
+    hideFileMenu();
+    try {
+      if (act === 'download') { downloadFile(path); return; }
+      if (act === 'delete') {
+        if (kind === 'dir' && !confirm('确认递归删除目录及其全部内容？\n' + path)) return;
+        await api(fileOpURL('delete', path), { method: 'POST' });
+        toast('已删除：' + path, 'ok');
+      } else if (act === 'copy' || act === 'move') {
+        fileClipboard = { clientID: focusID, path: path, op: act };
+        toast((act === 'copy' ? '已复制' : '已剪切') + '：' + path + ' · 到目标目录点「粘贴」', 'ok');
+        return;
+      } else if (act === 'rename') {
+        const next = prompt('新名称（留在当前目录）：', baseName(path));
+        if (!next) return;
+        const dir = path.replace(/[\\/]([^\\/]*)$/, '') || '/';
+        await api(fileOpURL('rename', path, joinRemote(dir, next), $('#filePasteOverwrite').checked), { method: 'POST' });
+        toast('已改名为 ' + next, 'ok');
+      }
+      loadFiles(currentDir());
+    } catch (e) { toast('操作失败：' + e.message, 'err'); }
+  }
+  function openFileMenu(ev, path, kind) {
+    ev.stopPropagation();
+    const menu = $('#fileCtxMenu');
+    const items = [
+      ['download', '下载', ''], ['delete', '删除', 'danger'],
+      ['move', '剪切', ''], ['copy', '复制', ''],
+      ['edit', '编辑', 'disabled'], ['rename', '改名', ''],
+    ];
+    menu.innerHTML = items.map(([act, label, cls]) =>
+      `<button class="ctx-item ${cls}" data-act="${act}" data-path="${esc(path)}" data-kind="${esc(kind)}"${cls === 'disabled' ? ' disabled title="暂未实现"' : ''}>${label}</button>`
+    ).join('');
+    menu.style.left = Math.min(ev.clientX, window.innerWidth - 180) + 'px';
+    menu.style.top = Math.min(ev.clientY, window.innerHeight - 210) + 'px';
+    menu.classList.remove('hidden');
+    $$('[data-act]', menu).forEach((el) => {
+      if (el.disabled) return;
+      el.onclick = (e) => { e.stopPropagation(); fileAction(el.dataset.act, el.dataset.path, el.dataset.kind); };
+    });
+  }
+  document.addEventListener('click', hideFileMenu);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideFileMenu(); });
+
   $('#fileNewTabBtn').onclick = () => {
     if (!focusID) return;
     createFileTab(focusID, (activeFileTab() || {}).path || '/');
+  };
+  $('#fileMkdirBtn').onclick = async () => {
+    if (!focusID) return;
+    const name = prompt('新文件夹名称：');
+    if (!name) return;
+    try {
+      await api(fileOpURL('mkdir', joinRemote(currentDir(), name)), { method: 'POST' });
+      toast('已创建文件夹 ' + name, 'ok');
+      loadFiles(currentDir());
+    } catch (e) { toast('创建失败：' + e.message, 'err'); }
+  };
+  $('#filePasteBtn').onclick = async () => {
+    if (!fileClipboard) { toast('剪贴板为空，先点行的 ⚙️ → 复制/剪切', 'err'); return; }
+    if (fileClipboard.clientID !== focusID) { toast('剪贴板属于另一台设备，已拒绝', 'err'); return; }
+    const dest = joinRemote(currentDir(), baseName(fileClipboard.path));
+    const overwrite = !!$('#filePasteOverwrite').checked;
+    try {
+      await api(fileOpURL(fileClipboard.op, fileClipboard.path, dest, overwrite), { method: 'POST' });
+      toast((fileClipboard.op === 'move' ? '已移动' : '已复制') + '到 ' + dest, 'ok');
+      fileClipboard = null;
+      loadFiles(currentDir());
+    } catch (e) { toast('粘贴失败：' + e.message, 'err'); }
   };
   $('#focusUploadBtn').onclick = () => $('#focusFileInput').click();
   $('#focusFileInput').onchange = async () => {
