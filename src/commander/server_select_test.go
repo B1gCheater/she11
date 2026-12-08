@@ -119,7 +119,8 @@ func TestMCPServerArgCoverage(t *testing.T) {
 	takesServer := map[string]bool{
 		"check_server": true, "list_client": true, "exec": true, "start_shell": true,
 		"file_get": true, "file_put": true, "file_stat": true, "file_list": true,
-		"file_read": true,
+		"file_read": true, "file_delete": true,
+		"file_mkdir": true, "file_rename": true, "file_copy": true, "file_move": true,
 	}
 	for _, tool := range mcpTools {
 		name, _ := tool["name"].(string)

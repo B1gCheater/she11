@@ -677,6 +677,72 @@ var mcpTools = []map[string]interface{}{
 		"outputSchema": fileListOutputSchema,
 	},
 	{
+		"name": "file_delete",
+		"description": "Delete a file, symlink, or directory tree on a client (recursive for directories). " +
+			"path is on the CLIENT. There is no recursive flag and no confirmation: the caller already chose the exact path. " +
+			"Requires the client's file_delete capability; old clients are rejected before anything is submitted.",
+		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+			"client_id": map[string]interface{}{"type": "string", "description": "Client id: full value, or a unique prefix across the merged fleet."},
+			"path":      map[string]interface{}{"type": "string", "description": "Exact path on the target client (file, symlink or directory)."},
+			"server":    mcpServerArgSchema,
+		}, "required": []string{"client_id", "path"}},
+		"outputSchema": map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"ok":   map[string]interface{}{"type": "boolean"},
+				"path": map[string]interface{}{"type": "string"},
+				"kind": map[string]interface{}{"type": "string", "enum": []string{"file", "dir", "symlink", "special"}},
+			},
+			"required": []string{"ok", "path", "kind"},
+		},
+	},
+	{
+		"name":        "file_mkdir",
+		"description": "Create a directory tree on a client. An existing directory is a no-op; an existing file is rejected. Client-local, no download.",
+		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+			"client_id": map[string]interface{}{"type": "string", "description": "Client id or unique prefix."},
+			"path":      map[string]interface{}{"type": "string", "description": "Directory path on the client."},
+			"server":    mcpServerArgSchema,
+		}, "required": []string{"client_id", "path"}},
+		"outputSchema": fileOpOutputSchema,
+	},
+	{
+		"name":        "file_rename",
+		"description": "Rename a file or directory on a client. A destination that already exists is refused unless overwrite=true.",
+		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+			"client_id": map[string]interface{}{"type": "string", "description": "Client id or unique prefix."},
+			"path":      map[string]interface{}{"type": "string", "description": "Existing path on the client."},
+			"dest":      map[string]interface{}{"type": "string", "description": "New path on the same client."},
+			"overwrite": map[string]interface{}{"type": "boolean", "default": false, "description": "Replace an existing destination."},
+			"server":    mcpServerArgSchema,
+		}, "required": []string{"client_id", "path", "dest"}},
+		"outputSchema": fileOpOutputSchema,
+	},
+	{
+		"name":        "file_copy",
+		"description": "Copy a file, symlink, or directory tree locally on a client (no download). overwrite=true merges directories, preserving destination-only files.",
+		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+			"client_id": map[string]interface{}{"type": "string", "description": "Client id or unique prefix."},
+			"path":      map[string]interface{}{"type": "string", "description": "Source path on the client."},
+			"dest":      map[string]interface{}{"type": "string", "description": "Destination path on the same client."},
+			"overwrite": map[string]interface{}{"type": "boolean", "default": false, "description": "Merge/replace existing destinations."},
+			"server":    mcpServerArgSchema,
+		}, "required": []string{"client_id", "path", "dest"}},
+		"outputSchema": fileOpOutputSchema,
+	},
+	{
+		"name":        "file_move",
+		"description": "Move (cut) a file or directory locally on a client. Falls back to copy+delete across filesystems. overwrite=true replaces an existing destination.",
+		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+			"client_id": map[string]interface{}{"type": "string", "description": "Client id or unique prefix."},
+			"path":      map[string]interface{}{"type": "string", "description": "Source path on the client."},
+			"dest":      map[string]interface{}{"type": "string", "description": "Destination path on the same client."},
+			"overwrite": map[string]interface{}{"type": "boolean", "default": false, "description": "Replace an existing destination."},
+			"server":    mcpServerArgSchema,
+		}, "required": []string{"client_id", "path", "dest"}},
+		"outputSchema": fileOpOutputSchema,
+	},
+	{
 		"name": "file_read",
 		"description": "Read up to max_bytes from a regular file on a client and return the content directly in structuredContent. " +
 			"path is on the CLIENT, not on the AI caller; no download, no local filesystem access needed. " +
@@ -822,6 +888,18 @@ var (
 		"required": []string{"ok", "bytes"},
 	}
 
+	fileOpOutputSchema = map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"ok":         map[string]interface{}{"type": "boolean"},
+			"path":       map[string]interface{}{"type": "string"},
+			"kind":       map[string]interface{}{"type": "string", "enum": []string{"file", "dir", "symlink", "special"}},
+			"error_code": map[string]interface{}{"type": "string"},
+			"error":      map[string]interface{}{"type": "string"},
+		},
+		"required": []string{"ok", "path", "kind"},
+	}
+
 	shellReadOutputSchema = map[string]interface{}{
 		"type": "object",
 		"properties": map[string]interface{}{
@@ -942,7 +1020,8 @@ func mcpIntegerValue(value interface{}) (float64, bool) {
 func mcpToolTakesServer(name string) bool {
 	switch name {
 	case "check_server", "list_client", "exec", "start_shell",
-		"file_get", "file_put", "file_stat", "file_list", "file_read":
+		"file_get", "file_put", "file_stat", "file_list", "file_read", "file_delete",
+		"file_mkdir", "file_rename", "file_copy", "file_move":
 		return true
 	}
 	return false
@@ -987,8 +1066,10 @@ func mcpValidateToolArgs(name string, args map[string]interface{}) error {
 		required = []string{"client_id", "remote_path"}
 	case "file_put":
 		required = []string{"client_id", "local_path", "remote_path"}
-	case "file_stat", "file_list", "file_read":
+	case "file_stat", "file_list", "file_read", "file_delete", "file_mkdir":
 		required = []string{"client_id", "path"}
+	case "file_rename", "file_copy", "file_move":
+		required = []string{"client_id", "path", "dest"}
 	default:
 		return fmt.Errorf("unknown tool: %s", name)
 	}
@@ -1340,6 +1421,51 @@ func (c *Commander) mcpCallContext(ctx context.Context, name string, args map[st
 				Context:  ctx,
 			})
 		return inspectToolResult(name, id, str("path", ""), data, err)
+	case "file_delete":
+		res, err := c.Delete(servers, str("client_id", ""), str("path", ""), DeleteOptions{Context: ctx})
+		structured := map[string]interface{}{
+			"ok": false, "path": str("path", ""), "kind": "",
+			"error_code": "", "error": "",
+		}
+		if res != nil {
+			structured["ok"] = res.OK
+			structured["path"] = res.Path
+			structured["kind"] = res.Kind
+		}
+		if err != nil {
+			structured["error_code"] = errCodeOf(err)
+			structured["error"] = err.Error()
+		}
+		text := "file_delete: ok"
+		if err != nil {
+			text = "file_delete: " + err.Error()
+		}
+		return mcpToolResult{text: text, isErr: err != nil, structured: structured}
+	case "file_mkdir", "file_rename", "file_copy", "file_move":
+		modes := map[string]string{
+			"file_mkdir": proto.ModeFileMkdir, "file_rename": proto.ModeFileRename,
+			"file_copy": proto.ModeFileCopy, "file_move": proto.ModeFileMove,
+		}
+		res, err := c.FileOp(servers, str("client_id", ""), str("path", ""), str("dest", ""), modes[name],
+			FileOpsOptions{Context: ctx, Overwrite: boolArg(args, "overwrite")})
+		structured := map[string]interface{}{
+			"ok": false, "path": str("path", ""), "kind": "",
+			"error_code": "", "error": "",
+		}
+		if res != nil {
+			structured["ok"] = res.OK
+			structured["path"] = res.Path
+			structured["kind"] = res.Kind
+		}
+		if err != nil {
+			structured["error_code"] = errCodeOf(err)
+			structured["error"] = err.Error()
+		}
+		text := name + ": ok"
+		if err != nil {
+			text = name + ": " + err.Error()
+		}
+		return mcpToolResult{text: text, isErr: err != nil, structured: structured}
 	}
 	return mcpErr("unknown tool: " + name)
 }

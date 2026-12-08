@@ -51,18 +51,30 @@ commands:
 subcommands:
   download [options] ID REMOTE [LOCAL]   pull a file or directory
   upload   [options] ID LOCAL REMOTE     push a file or directory
+  rm       [options] ID PATH            delete a file, symlink or directory tree
+  md       [options] ID PATH            create a directory tree
+  rn       [--overwrite] ID OLD NEW     rename a path on the client
+  cp       [--overwrite] ID SRC DST     copy a file/tree locally on the client
+  mv       [--overwrite] ID SRC DST     move a file/tree locally on the client
 
 examples:
   commander --check-server
   commander --list-client "password:server.example.com:2077"
   commander --start-shell onccspco
   commander --exec onccspco "whoami"
+  commander rm onccspco /tmp/old.log
   commander --mcp stdio
 `
 
 func main() {
 	if name, idx := findTransferSubcommand(os.Args[1:]); name != "" {
 		argv := append(append([]string{}, os.Args[1:1+idx]...), os.Args[2+idx:]...)
+		if name == "rm" {
+			os.Exit(runDeleteCommand(argv))
+		}
+		if name == "md" || name == "rn" || name == "cp" || name == "mv" {
+			os.Exit(runOpsCommand(name, argv))
+		}
 		os.Exit(runTransferCommand(name, argv))
 	}
 	fs := flag.NewFlagSet("she11_commander", flag.ContinueOnError)
@@ -624,7 +636,7 @@ func findTransferSubcommand(args []string) (string, int) {
 		if a == "--" {
 			return "", -1
 		}
-		if a == "download" || a == "upload" {
+		if a == "download" || a == "upload" || a == "rm" || a == "md" || a == "rn" || a == "cp" || a == "mv" {
 			return a, i
 		}
 		if strings.HasPrefix(a, "-") {
