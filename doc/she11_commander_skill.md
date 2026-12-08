@@ -100,7 +100,7 @@ CORS: preflight `OPTIONS` → 204 (a disallowed `Origin` is rejected first with 
 ## 4. Handshake and self-check (run in this order)
 
 1. `initialize` → expect `protocolVersion=2025-06-18`, `serverInfo.name=she11_commander`.
-2. `tools/list` → exactly 12 tools; `exec`'s input schema includes `cwd`/`env`/`tty` and its output schema includes `error_code`/`exec_backend`/`stdout`/`stderr`.
+2. `tools/list` → exactly 17 tools; `exec`'s input schema includes `cwd`/`env`/`tty` and its output schema includes `error_code`/`exec_backend`/`stdout`/`stderr`.
 3. `check_server` → `reachable >= 1` (means *authenticated* status RPC success, not merely TCP-open).
 4. `list_client` → target device visible; note its `caps` (`exec_pipe` present = modern client; empty caps = old client, exec falls back to PTY).
 5. `exec` a marker command → `execution_state=completed`, `exit_code=0`, marker in `output`.
@@ -305,6 +305,14 @@ Params: `client_id`, `path` (both required); `offset` (default `0`), `limit` (de
 
 Params: `client_id`, `path` (both required); `max_bytes` (default `65536`, max `1048576`). Only regular files are accepted; a directory or symlink is rejected with `invalid_argument` (use `file_list` / `file_stat`). Output: `ok`, `client_id`, `path`, `kind`, `bytes`, `encoding` (`text` for UTF-8 without control characters, `base64` for binary content), `content`, `truncated` (head is kept). The content comes back directly in `structuredContent` — no `file_get` download, no local filesystem access, no shell quoting.
 
+### 7.13 `file_delete` — remove a path
+
+Params: `client_id`, `path` (both required) and optional `server`. There is **no** recursive flag: a directory is always removed with its contents. There is no confirmation at the protocol, MCP, or CLI layer — only the WebUI asks for confirmation when the entry is a directory. Requires the client's `file_delete` capability (old clients are rejected before submission). Output: `ok`, `path`, `kind` (`file` / `dir` / `symlink` / `special`), plus `error_code` / `error` on failure. CLI equivalent: `commander rm TARGET PATH`.
+
+### 7.14 `file_mkdir` / `file_rename` / `file_copy` / `file_move` — client-local mutations
+
+These operate on the **client's own filesystem**; nothing is downloaded to the commander host. `file_mkdir` takes `client_id` + `path` (an existing directory is a no-op). The other three take `client_id` + `path` (source) + `dest` (target), plus optional `overwrite` (default `false`). An existing destination is refused unless `overwrite=true`; `file_copy` with overwrite merges directories (destination-only files survive). `file_move` falls back to copy+delete across filesystems. Output: `ok`, `path`, `kind`, plus `error_code`/`error` on failure. Requires the client's `file_ops` capability. CLI equivalents: `md`, `rn`, `cp`, `mv`.
+
 ## 8. Standard workflows
 
 ### One-shot exec
@@ -397,6 +405,11 @@ she11_commander --start-shell TARGET [--shell-type TYPE] [--server NAME|PASS:ADD
 she11_commander --exec TARGET -- CMD                   one-shot command
 she11_commander download [--compress none|zstd|gzip] [--overwrite] [--max-size N] [--rate BYTES] ID REMOTE [LOCAL]
 she11_commander upload   [--compress none|zstd|gzip] [--overwrite] [--max-size N] [--rate BYTES] ID LOCAL REMOTE
+she11_commander rm       [--server NAME|PASS:ADDR,...] [--tcp|--udp] ID PATH
+she11_commander md       [--server NAME|PASS:ADDR,...] [--tcp|--udp] ID PATH
+she11_commander rn       [--overwrite] [--server NAME|PASS:ADDR,...] ID OLD NEW
+she11_commander cp       [--overwrite] [--server NAME|PASS:ADDR,...] ID SRC DST
+she11_commander mv       [--overwrite] [--server NAME|PASS:ADDR,...] ID SRC DST
 she11_commander --mcp {stdio|http} [--mcp-listen ADDR] [--mcp-token TOKEN]
 ```
 
@@ -415,4 +428,4 @@ python builder.py commander --target windows -a amd64 --server-cert config/serve
 
 Roles: `client`, `server`, `commander` (each takes `--target`/`-a`/`-o`; client builds additionally embed fleet magic and relay addresses via genconfig). Both `client` and `commander` accept `--dns` / `--doh` / `--dns-timeout` / `--allow-dns-fallback` at build time; relay hostnames then resolve through those resolvers instead of system DNS. This matters on Android/Termux, where netd is unusable by Go's pure resolver: build with `--dns`/`--doh`, or configure relay addresses as IP literals.
 
-This document targets the 2026-12-04 commander build (12 tools + `structuredContent` + `exec_pipe` + relay-streamed file transfer + structured file inspection), with the 2026-11-19 CLI table output for `--check-server`/`--list-client`. If a newer binary behaves differently, re-check `tools/list` schemas and the project source — the source is authoritative over this document.
+This document targets the current commander build (17 tools + `structuredContent` + `exec_pipe` + relay-streamed file transfer + structured file inspection + client-local file mutations), with the current CLI table output for `--check-server`/`--list-client`. If a newer binary behaves differently, re-check `tools/list` schemas and the project source — the source is authoritative over this document.
