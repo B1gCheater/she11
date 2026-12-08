@@ -172,6 +172,7 @@ func (w *WebUI) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/files/download", w.handleFileDownload)
 	mux.HandleFunc("POST /api/files/upload", w.handleFileUpload)
 	mux.HandleFunc("GET /api/files/progress", w.handleJob)
+	mux.HandleFunc("POST /api/files/cancel", w.handleFileCancel)
 }
 
 func mustSub(f fs.FS, dir string) fs.FS {
