@@ -188,7 +188,7 @@
           </div>
           <div class="focus-pane" data-fpane="files">
             <div class="term-bar term-bar-left">
-              <div class="term-actions">
+              <div class="term-actions browse-only">
                 <button class="btn primary sm" id="fileNewTabBtn">+ 新建标签页</button>
                 <button class="btn sm" id="fileMkdirBtn">+ 新建文件夹</button>
                 <button class="btn sm" id="filePasteBtn">粘贴到当前位置</button>
@@ -199,16 +199,39 @@
               <span class="term-sep">|</span>
               <div class="term-tabs" id="fileTabs"></div>
             </div>
-            <div class="files-toolbar">
-              <div class="crumbs" id="focusCrumbs"></div>
+            <div class="files-browse" id="filesBrowse">
+              <div class="files-toolbar">
+                <div class="crumbs" id="focusCrumbs"></div>
+              </div>
+              <div class="files-scroll">
+                <table class="tbl">
+                  <thead><tr><th>名称</th><th>类型</th><th>大小</th><th>权限</th><th>修改时间</th><th>操作</th></tr></thead>
+                  <tbody id="focusFileRows"></tbody>
+                </table>
+              </div>
+              <div class="file-status" id="focusFilePreview">双击文本文件或点 ⚙️ → 编辑即可打开编辑器</div>
             </div>
-            <div class="files-scroll">
-              <table class="tbl">
-                <thead><tr><th>名称</th><th>类型</th><th>大小</th><th>权限</th><th>修改时间</th><th>操作</th></tr></thead>
-                <tbody id="focusFileRows"></tbody>
-              </table>
+            <div class="files-editor hidden" id="filesEditor">
+              <div class="editor-bar">
+                <div class="term-actions">
+                  <button class="btn primary sm" id="edSaveBtn" disabled>保存</button>
+                  <button class="btn sm" id="edReloadBtn">重新载入</button>
+                </div>
+                <span class="term-sep">|</span>
+                <span class="ed-path mono" id="edPath"></span>
+                <span class="ed-dirty" id="edDirty"></span>
+                <span class="term-sep">|</span>
+                <label class="ed-field">语言 <select class="select sm" id="edLang"></select></label>
+                <span class="ed-meta mono" id="edMeta"></span>
+                <div class="ed-pager">
+                  <button class="btn sm" id="edPrev" title="上一页">◀</button>
+                  <span class="ed-page mono" id="edPageInfo">1 / 1</span>
+                  <button class="btn sm" id="edNext" title="下一页">▶</button>
+                </div>
+              </div>
+              <div class="editor-host" id="editorHost"></div>
+              <div class="editor-status"><span id="editorStatus">就绪</span><span class="mono" id="editorLines"></span></div>
             </div>
-            <div class="file-preview" id="focusFilePreview">点击文件可预览 (file_read) 或直接下载 (file_get · SHA-256 校验)</div>
           </div>
         </div>
         <aside class="focus-drawer" id="focusDrawer">

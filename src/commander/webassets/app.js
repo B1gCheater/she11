@@ -19,8 +19,30 @@
     const r = await fetch(path, opts);
     let data = {};
     try { data = await r.json(); } catch (_) {}
-    if (!r.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + r.status));
+    if (!r.ok || data.ok === false) {
+      const err = new Error(data.error || ('HTTP ' + r.status));
+      err.status = r.status;
+      err.code = data.code || '';
+      throw err;
+    }
     return data;
+  }
+  // Relay/client links occasionally drop a single transfer with a transient
+  // deadline error (most often a stale client connection). Stage/save are
+  // idempotent, so retry exactly once before surfacing the failure.
+  function transferRetryable(e) {
+    return e && (e.status === 502 || e.status === 504 || /deadline exceeded|i\/o timeout|unexpected EOF|server handshake failed/i.test(e.message || ''));
+  }
+  async function withTransferRetry(fn, left) {
+    left = left == null ? 1 : left;
+    try { return await fn(); }
+    catch (e) {
+      if (left > 0 && transferRetryable(e)) {
+        await new Promise((r) => setTimeout(r, 600));
+        return withTransferRetry(fn, left - 1);
+      }
+      throw e;
+    }
   }
   const post = (p, body) => api(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
   const put = (p, body) => api(p, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
@@ -468,34 +490,55 @@
   function fileTabsFor(cid) { return [...fileTabs.values()].filter((t) => t.cid === cid); }
   function activeFileTab() { return fileTabs.get(activeFileKey); }
   function fileBaseName(p) {
-    const parts = String(p || '/').split('/').filter(Boolean);
+    const parts = String(p || '/').split(/[\\/]/).filter(Boolean);
     return parts.length ? parts[parts.length - 1] : '/';
   }
   function renderFileTabs() {
     const list = fileTabsFor(focusID);
-    $('#fileTabs').innerHTML = list.map((t, i) => `<span class="term-tab ${t.key === activeFileKey ? 'active' : ''}" data-ftab="${t.key}" title="${esc(t.path)}">
-      ${esc(fileBaseName(t.path))} #${i + 1}<span class="x" data-fclose="${t.key}">×</span></span>`).join('') || '<span class="term-tab">无标签</span>';
+    $('#fileTabs').innerHTML = list.map((t) => {
+      const dirty = t.kind === 'edit' && t.dirty && t.dirty.size ? '<span class="tab-dot" title="有未保存的修改">●</span>' : '';
+      const icon = t.kind === 'edit' ? '✎ ' : '';
+      return `<span class="term-tab ${t.key === activeFileKey ? 'active' : ''}" data-ftab="${t.key}" title="${esc(t.path)}">
+      ${icon}${esc(fileBaseName(t.path))} #${t.seq}${dirty}<span class="x" data-fclose="${t.key}">×</span></span>`;
+    }).join('') || '<span class="term-tab">无标签</span>';
     $$('[data-ftab]').forEach((el) => (el.onclick = () => activateFileTab(el.dataset.ftab)));
     $$('[data-fclose]').forEach((el) => (el.onclick = (ev) => { ev.stopPropagation(); closeFileTab(el.dataset.fclose); }));
+  }
+  function showEditorPane(on) {
+    $('#filesBrowse').classList.toggle('hidden', on);
+    $('#filesEditor').classList.toggle('hidden', !on);
+    const pane = $('.focus-pane[data-fpane="files"]');
+    if (pane) pane.classList.toggle('pane-edit', on);
   }
   function activateFileTab(key) {
     const tab = fileTabs.get(key);
     if (!tab) return;
     activeFileKey = key;
     renderFileTabs();
-    loadFiles(tab.path);
+    if (tab.kind === 'edit') {
+      showEditorPane(true);
+      activateEditorView(tab);
+    } else {
+      showEditorPane(false);
+      loadFiles(tab.path);
+    }
   }
   function createFileTab(cid, path) {
     const key = `f${++fileSeq}`;
-    fileTabs.set(key, { key, cid, path: path || '/' });
+    fileTabs.set(key, { key, cid, kind: 'browse', path: path || '/', seq: fileSeq });
     activateFileTab(key);
     return key;
   }
-  function closeFileTab(key) {
+  function closeFileTab(key, force) {
     const tab = fileTabs.get(key);
     if (!tab) return;
+    if (tab.kind === 'edit' && !force && tab.dirty && tab.dirty.size) {
+      if (!confirm('这个编辑器还有未保存的修改，确定关闭？')) return;
+    }
+    if (tab.kind === 'edit') destroyEditorTab(tab);
     fileTabs.delete(key);
     if (activeFileKey === key) {
+      activeFileKey = '';
       const list = fileTabsFor(focusID);
       if (list.length) activateFileTab(list[list.length - 1].key);
       else createFileTab(focusID, '/');
@@ -512,7 +555,7 @@
   async function loadFiles(path) {
     if (!focusID) return;
     const tab = activeFileTab();
-    if (!tab || tab.cid !== focusID) return;
+    if (!tab || tab.cid !== focusID || tab.kind !== 'browse') return;
     if (path !== undefined) tab.path = path || '/';
     const cur = tab.path;
     const reqKey = tab.key;
@@ -532,7 +575,7 @@
           <td><div class="fname"><span>${e.kind === 'dir' ? '📁' : e.kind === 'symlink' ? '🔗' : '📄'}</span>
             ${e.kind === 'dir'
               ? `<button class="alias-btn" data-dir="${esc(e.path)}">${esc(e.name)}</button>`
-              : `<span>${esc(e.name)}</span>`}</div></td>
+              : `<span class="fname-text" data-open="${esc(e.path)}" title="双击编辑">${esc(e.name)}</span>`}</div></td>
           <td>${esc(e.kind)}</td><td class="mono">${fmtBytes(e.size)}</td><td class="mono">${esc(e.mode || '')}</td>
           <td class="mono">${e.mtime ? new Date(e.mtime * 1000).toLocaleString() : '—'}</td>
           <td><div class="row-actions">
@@ -540,18 +583,358 @@
           </div></td>
         </tr>`).join('');
       $$('[data-dir]').forEach((el) => (el.onclick = () => loadFiles(el.dataset.dir)));
+      $$('[data-open]').forEach((el) => (el.ondblclick = () => createEditorTab(focusID, el.dataset.open)));
       $$('[data-menu]').forEach((el) => (el.onclick = (ev) => openFileMenu(ev, el.dataset.menu, el.dataset.kind)));
     } catch (e) {
       $('#focusFileRows').innerHTML = `<tr><td colspan="6" class="dim">${esc(e.message)}</td></tr>`;
     }
   }
-  async function previewFile(path) {
-    try {
-      const r = await api(`/api/files/read?client_id=${encodeURIComponent(focusID)}&path=${encodeURIComponent(path)}`);
-      const res = r.result || {};
-      $('#focusFilePreview').textContent = res.content || JSON.stringify(res, null, 2);
-    } catch (e) { $('#focusFilePreview').textContent = '读取失败：' + e.message; }
+  /* ---------- staged text editor (CodeMirror 6) ---------- */
+  let cm6Promise = null;
+  const EDITOR_LANGS = [
+    { id: 'plain', label: '纯文本' }, { id: 'python', label: 'Python' }, { id: 'cpp', label: 'C / C++' },
+    { id: 'rust', label: 'Rust' }, { id: 'go', label: 'Go' },
+    { id: 'javascript', label: 'JavaScript / TypeScript' }, { id: 'json', label: 'JSON' },
+    { id: 'shell', label: 'Shell / Bash' }, { id: 'powershell', label: 'PowerShell' },
+    { id: 'html', label: 'HTML' }, { id: 'css', label: 'CSS' }, { id: 'toml', label: 'TOML' }, { id: 'yaml', label: 'YAML' },
+  ];
+  const langLabel = (id) => (EDITOR_LANGS.find((l) => l.id === id) || { label: id }).label;
+
+  function loadCM6() {
+    if (window.She11CM) return Promise.resolve(window.She11CM);
+    if (!cm6Promise) {
+      cm6Promise = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = '/vendor/cm6/editor.js';
+        s.onload = () => (window.She11CM ? resolve(window.She11CM) : reject(new Error('编辑器初始化失败')));
+        s.onerror = () => { cm6Promise = null; reject(new Error('编辑器资源加载失败')); };
+        document.head.appendChild(s);
+      });
+    }
+    return cm6Promise;
   }
+
+  // Content-first language detection: Linux is full of extension-less text
+  // files, so the extension is only a tiebreaker after syntax evidence.
+  function detectLanguage(text, path) {
+    const t = String(text || '').slice(0, 16384);
+    const first = t.split('\n', 1)[0] || '';
+    if (/^#!.*\b(ba|z|k)?sh\b/.test(first)) return { id: 'shell', why: 'shebang' };
+    if (/^#!.*\bpython/.test(first)) return { id: 'python', why: 'shebang' };
+    if (/^#!.*\bnode\b/.test(first)) return { id: 'javascript', why: 'shebang' };
+    if (/^#!.*\b(pwsh|powershell)\b/.test(first)) return { id: 'powershell', why: 'shebang' };
+    if (/^<\?xml|<!DOCTYPE\s+html|<html[\s>]/i.test(t)) return { id: 'html', why: '标记语言' };
+    if (/\$env:[A-Za-z_]+|\bparam\s*\(|\bWrite-Host\b|\bGet-[A-Z][A-Za-z]+/.test(t)) return { id: 'powershell', why: 'PowerShell 语法' };
+    if (/\bpackage\s+main\b[\s\S]*\bfunc\s+main\s*\(/.test(t)) return { id: 'go', why: 'Go 语法' };
+    if (/\bfn\s+main\s*\(|\buse\s+std::|->\s*Result\s*</.test(t)) return { id: 'rust', why: 'Rust 语法' };
+    if (/#include\s*[<"]|\bint\s+main\s*\(|\bstd::|\busing\s+namespace\s+\w+/.test(t)) return { id: 'cpp', why: 'C/C++ 语法' };
+    if (/^\s*def\s+\w+\s*\([^)]*\)\s*:|^\s*from\s+\w+\s+import\s+/m.test(t)) return { id: 'python', why: 'Python 语法' };
+    if (/^\s*(function|const|let|var|class)\s+[\w$]+|=>\s*\{|\brequire\s*\(/m.test(t)) return { id: 'javascript', why: 'JavaScript 语法' };
+    const trimmed = t.trim();
+    if (/^[\[{]/.test(trimmed)) { try { JSON.parse(trimmed); return { id: 'json', why: 'JSON' }; } catch (_) {} }
+    if (/^\s*\[[^\]]+\]\s*$/m.test(t) && /^\s*[\w.-]+\s*=\s*.+$/m.test(t)) return { id: 'toml', why: 'TOML/INI' };
+    if (/^\s*apiVersion\s*:|\bkind\s*:\s*\w+|^---\s*$/m.test(t)) return { id: 'yaml', why: 'YAML' };
+    if (/@media\b|^\s*[.#][\w-]+\s*\{|:\s*(flex|grid|block|none)\s*;/m.test(t)) return { id: 'css', why: 'CSS' };
+    const ext = String(path || '').split('.').pop().toLowerCase();
+    const extMap = { py: 'python', c: 'cpp', cc: 'cpp', cpp: 'cpp', h: 'cpp', hpp: 'cpp', rs: 'rust', go: 'go',
+      js: 'javascript', mjs: 'javascript', cjs: 'javascript', ts: 'javascript', json: 'json', sh: 'shell',
+      bash: 'shell', zsh: 'shell', ps1: 'powershell', psm1: 'powershell', html: 'html', htm: 'html',
+      css: 'css', toml: 'toml', yaml: 'yaml', yml: 'yaml' };
+    if (extMap[ext]) return { id: extMap[ext], why: '扩展名' };
+    return { id: 'plain', why: '' };
+  }
+
+  function langKey(cid, path) { return `she11.editor.lang.${cid}:${path}`; }
+  function getLangChoice(tab) {
+    try { return localStorage.getItem(langKey(tab.cid, tab.path)) || 'auto'; } catch (_) { return 'auto'; }
+  }
+  function setLangChoice(tab, val) {
+    try { val === 'auto' ? localStorage.removeItem(langKey(tab.cid, tab.path)) : localStorage.setItem(langKey(tab.cid, tab.path), val); } catch (_) {}
+  }
+
+  function editorWrap(tab) {
+    if (tab.wrap) return tab.wrap;
+    const wrap = document.createElement('div');
+    wrap.className = 'ed-instance hidden';
+    wrap.innerHTML = `<div class="ed-surface"></div>
+      <div class="ed-loading"><div class="ed-spin"></div><div class="ed-loading-text">正在载入…</div>
+      <button class="btn sm ed-abort">取消</button></div>`;
+    $('#editorHost').appendChild(wrap);
+    tab.wrap = wrap;
+    tab.surface = wrap.querySelector('.ed-surface');
+    tab.loadingEl = wrap.querySelector('.ed-loading');
+    tab.loadingText = wrap.querySelector('.ed-loading-text');
+    wrap.querySelector('.ed-abort').onclick = async () => {
+      try { if (tab.stageJob) await api('/api/files/cancel?id=' + encodeURIComponent(tab.stageJob), { method: 'POST' }); } catch (_) {}
+      closeFileTab(tab.key, true);
+    };
+    return wrap;
+  }
+  function setEditorLoading(tab, text) {
+    editorWrap(tab);
+    tab.loadingEl.classList.remove('hidden');
+    if (text) tab.loadingText.textContent = text;
+  }
+  function clearEditorLoading(tab) { if (tab.loadingEl) tab.loadingEl.classList.add('hidden'); }
+  function setEditorStatus(tab, text) { if (tab.key === activeFileKey) $('#editorStatus').textContent = text; }
+
+  function activateEditorView(tab) {
+    editorWrap(tab);
+    $$('#editorHost .ed-instance').forEach((w) => w.classList.toggle('hidden', w !== tab.wrap));
+    renderEditorChrome(tab);
+    if (tab.handle) setTimeout(() => { try { tab.handle.measure(); tab.handle.focus(); } catch (_) {} }, 30);
+  }
+
+  function renderEditorChrome(tab) {
+    if (tab.key !== activeFileKey) return;
+    const det = tab.detected || { id: 'plain', why: '' };
+    $('#edPath').textContent = tab.path;
+    $('#edPath').title = tab.path;
+    const sel = $('#edLang');
+    const autoLabel = det.id && det.id !== 'plain' ? `自动 (${langLabel(det.id)})` : '自动 (纯文本)';
+    sel.innerHTML = `<option value="auto">${esc(autoLabel)}</option>` +
+      EDITOR_LANGS.map((l) => `<option value="${l.id}">${esc(l.label)}</option>`).join('');
+    sel.value = tab.lang || 'auto';
+    const n = tab.dirty ? tab.dirty.size : 0;
+    $('#edDirty').textContent = n ? `● 已修改 ${n} 页` : '';
+    const m = tab.meta || {};
+    $('#edMeta').textContent = m.size != null ? `${fmtBytes(m.size)} · ${String(m.eol || 'lf').toUpperCase()}` : '';
+    $('#edPageInfo').textContent = m.pages ? `${(tab.page || 0) + 1} / ${m.pages}` : '—';
+    $('#edPrev').disabled = !m.pages || tab.page <= 0;
+    $('#edNext').disabled = !m.pages || tab.page >= m.pages - 1;
+    $('#edSaveBtn').disabled = !n || tab.saving;
+    $('#edSaveBtn').textContent = tab.saving ? '保存中…' : '保存';
+    if (tab.loaded) {
+      $('#editorLines').textContent = `行 ${tab.loaded.line_start}–${tab.loaded.line_end} · 本页 ${fmtBytes(tab.loaded.end - tab.loaded.start)}`;
+    } else {
+      $('#editorLines').textContent = '';
+    }
+  }
+
+  async function createEditorTab(cid, path) {
+    const dup = [...fileTabs.values()].find((t) => t.cid === cid && t.kind === 'edit' && t.path === path);
+    if (dup) { activateFileTab(dup.key); return; }
+    const key = `f${++fileSeq}`;
+    const tab = {
+      key, cid, kind: 'edit', path, seq: fileSeq, stageId: '', stageJob: '',
+      meta: null, handle: null, page: 0, loaded: null, bounds: new Map(), dirty: new Map(),
+      detected: { id: 'plain', why: '' }, detectedDone: false, lang: 'auto',
+      saving: false, suppress: false, wrap: null, surface: null, loadingEl: null, destroyed: false,
+    };
+    tab.lang = getLangChoice(tab);
+    fileTabs.set(key, tab);
+    activateFileTab(key);
+    renderFileTabs();
+    await stageEditorTab(tab);
+  }
+
+  async function stageEditorTab(tab) {
+    const jobId = 'stg-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);
+    tab.stageJob = jobId;
+    setEditorLoading(tab, '正在暂存远程文件…');
+    setEditorStatus(tab, '正在把文件下载到 commander 暂存区（支持取消）');
+    const timer = setInterval(async () => {
+      if (tab.destroyed) return;
+      try {
+        const j = await api('/api/files/progress?id=' + encodeURIComponent(jobId));
+        if (j.total > 0) {
+          const pct = Math.floor((j.done / j.total) * 100);
+          setEditorLoading(tab, `正在暂存远程文件… ${pct}%（${fmtBytes(j.done)} / ${fmtBytes(j.total)}）`);
+        }
+      } catch (_) {}
+    }, 450);
+    try {
+      const q = `client_id=${encodeURIComponent(tab.cid)}&path=${encodeURIComponent(tab.path)}&job_id=${encodeURIComponent(jobId)}`;
+      const r = await withTransferRetry(() => api('/api/files/stage?' + q, { method: 'POST' }));
+      if (tab.destroyed) {
+        if (r.result && r.result.stage_id) api('/api/files/stage?id=' + encodeURIComponent(r.result.stage_id), { method: 'DELETE' }).catch(() => {});
+        return;
+      }
+      tab.meta = r.result;
+      tab.stageId = r.result.stage_id;
+      tab.detectedDone = false;
+      await loadEditorPage(tab, 0);
+    } catch (e) {
+      if (tab.destroyed) return;
+      toast('无法打开编辑器：' + e.message, 'err');
+      closeFileTab(tab.key, true);
+    } finally {
+      clearInterval(timer);
+      tab.stageJob = '';
+    }
+  }
+
+  async function loadEditorPage(tab, page) {
+    if (tab.destroyed) return;
+    editorWrap(tab);
+    setEditorLoading(tab, `正在加载第 ${page + 1} 页…`);
+    const r = await api(`/api/files/stage/page?id=${encodeURIComponent(tab.stageId)}&page=${page}`);
+    if (tab.destroyed) return;
+    const p = r.result;
+    tab.page = p.page;
+    tab.loaded = p;
+    tab.bounds.set(p.page, { start: p.start, end: p.end });
+    if (!tab.detectedDone && p.page === 0) {
+      tab.detected = detectLanguage(p.text, tab.path);
+      tab.detectedDone = true;
+    }
+    const text = tab.dirty.has(p.page) ? tab.dirty.get(p.page) : p.text;
+    const resolved = (tab.lang || 'auto') === 'auto' ? (tab.detected.id || 'plain') : tab.lang;
+    if (!tab.handle) {
+      const CM = await loadCM6();
+      if (tab.destroyed) return;
+      tab.suppress = true;
+      tab.handle = CM.create({
+        parent: tab.surface, doc: text, lang: resolved, lineOffset: p.line_start, lineSep: p.eol,
+        onChange: (t) => onEditorChange(tab, t), onSave: () => saveEditorTab(tab),
+      });
+      tab.suppress = false;
+    } else {
+      tab.suppress = true;
+      tab.handle.setDoc(text, p.line_start, p.eol);
+      tab.handle.setLang(resolved);
+      tab.suppress = false;
+    }
+    tab.meta.pages = p.pages;
+    tab.meta.size = p.size;
+    clearEditorLoading(tab);
+    tab.wrap.classList.toggle('hidden', tab.key !== activeFileKey);
+    renderEditorChrome(tab);
+    setEditorStatus(tab, `第 ${p.page + 1} 页 · 原文件行 ${p.line_start}–${p.line_end}`);
+    if (tab.key === activeFileKey) setTimeout(() => { try { tab.handle.measure(); tab.handle.focus(); } catch (_) {} }, 20);
+  }
+
+  function onEditorChange(tab, text) {
+    if (tab.suppress || tab.destroyed || !tab.loaded) return;
+    const had = tab.dirty.size > 0;
+    if (text === tab.loaded.text) tab.dirty.delete(tab.page);
+    else tab.dirty.set(tab.page, text);
+    const has = tab.dirty.size > 0;
+    if (had !== has) renderFileTabs();
+    renderEditorChrome(tab);
+  }
+
+  async function saveEditorTab(tab) {
+    if (!tab.meta || tab.saving || tab.destroyed) return;
+    if (!tab.dirty.size) { toast('没有需要保存的修改'); return; }
+    const pages = [...tab.dirty.entries()].map(([idx, text]) => {
+      const b = tab.bounds.get(idx);
+      return b ? { start: b.start, end: b.end, text } : null;
+    }).filter(Boolean);
+    if (!pages.length) { toast('页面边界已失效，请重新载入后再保存', 'err'); return; }
+    tab.saving = true;
+    if (tab.handle) tab.handle.setReadOnly(true);
+    if (tab.wrap) tab.wrap.classList.add('saving');
+    renderEditorChrome(tab);
+    const url = `/api/files/stage/save?id=${encodeURIComponent(tab.stageId)}`;
+    const send = (force) => api(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pages, force }),
+    });
+    try {
+      let r;
+      try {
+        r = await withTransferRetry(() => send(false));
+      } catch (e) {
+        if (e.status === 409) {
+          if (!confirm('远程文件在编辑期间被修改了。\n\n确定要用当前内容覆盖它吗？')) throw e;
+          r = await withTransferRetry(() => send(true));
+        } else { throw e; }
+      }
+      tab.meta = r.result;
+      tab.dirty.clear();
+      // Keep the (now-correct-for-current-page) bounds; pages are re-fetched
+      // with fresh bounds whenever they are visited again.
+      renderFileTabs();
+      toast('已保存到 ' + tab.path, 'ok');
+      await refreshPageBounds(tab);
+    } catch (e) {
+      toast('保存失败：' + e.message, 'err');
+    } finally {
+      tab.saving = false;
+      if (tab.handle) tab.handle.setReadOnly(false);
+      if (tab.wrap) tab.wrap.classList.remove('saving');
+      renderEditorChrome(tab);
+    }
+  }
+
+  // After a save the page offsets can shift; refresh just the current page's
+  // bounds without replacing what the operator is looking at.
+  async function refreshPageBounds(tab) {
+    try {
+      const r = await api(`/api/files/stage/page?id=${encodeURIComponent(tab.stageId)}&page=${tab.page}`);
+      const p = r.result;
+      tab.page = p.page;
+      tab.bounds.set(p.page, { start: p.start, end: p.end });
+      tab.loaded = { ...p, text: p.text };
+      tab.meta.pages = p.pages;
+      tab.meta.size = p.size;
+      tab.meta.eol = p.eol;
+      if (tab.handle && tab.handle.getDoc() !== p.text) {
+        tab.suppress = true;
+        tab.handle.setDoc(p.text, p.line_start, p.eol);
+        tab.suppress = false;
+      }
+      renderEditorChrome(tab);
+    } catch (_) {}
+  }
+
+  async function reloadEditorTab(tab) {
+    if (tab.destroyed || !tab.stageId || tab.saving) return;
+    if (tab.dirty.size && !confirm('放弃未保存的修改，并从远程重新载入？')) return;
+    setEditorLoading(tab, '正在从远程重新载入…');
+    try {
+      const r = await api(`/api/files/stage/reload?id=${encodeURIComponent(tab.stageId)}`, { method: 'POST' });
+      tab.meta = r.result;
+      tab.dirty.clear();
+      tab.bounds.clear();
+      tab.detectedDone = false;
+      renderFileTabs();
+      await loadEditorPage(tab, 0);
+      toast('已重新载入 ' + tab.path, 'ok');
+    } catch (e) {
+      toast('重新载入失败：' + e.message, 'err');
+      clearEditorLoading(tab);
+    }
+  }
+
+  async function gotoEditorPage(tab, delta) {
+    if (!tab.meta || tab.destroyed || tab.saving) return;
+    const next = (tab.page || 0) + delta;
+    if (next < 0 || next >= tab.meta.pages) return;
+    try { await loadEditorPage(tab, next); }
+    catch (e) { toast('加载页面失败：' + e.message, 'err'); clearEditorLoading(tab); }
+  }
+
+  function destroyEditorTab(tab) {
+    tab.destroyed = true;
+    if (tab.handle) { try { tab.handle.destroy(); } catch (_) {} tab.handle = null; }
+    if (tab.wrap) { tab.wrap.remove(); tab.wrap = null; }
+    if (tab.stageId) {
+      const id = tab.stageId;
+      tab.stageId = '';
+      api('/api/files/stage?id=' + encodeURIComponent(id), { method: 'DELETE' }).catch(() => {});
+    }
+  }
+
+  function activeEditorTab() {
+    const t = activeFileTab();
+    return t && t.kind === 'edit' ? t : null;
+  }
+  $('#edSaveBtn').onclick = () => { const t = activeEditorTab(); if (t) saveEditorTab(t); };
+  $('#edReloadBtn').onclick = () => { const t = activeEditorTab(); if (t) reloadEditorTab(t); };
+  $('#edPrev').onclick = () => { const t = activeEditorTab(); if (t) gotoEditorPage(t, -1); };
+  $('#edNext').onclick = () => { const t = activeEditorTab(); if (t) gotoEditorPage(t, 1); };
+  $('#edLang').onchange = () => {
+    const t = activeEditorTab();
+    if (!t) return;
+    t.lang = $('#edLang').value || 'auto';
+    setLangChoice(t, t.lang);
+    const resolved = t.lang === 'auto' ? (t.detected.id || 'plain') : t.lang;
+    if (t.handle) t.handle.setLang(resolved);
+    renderEditorChrome(t);
+  };
+
   const dlJobs = new Map();
   function dlMeta(job) {
     const total = job.total > 0 ? fmtBytes(job.total) : '?';
@@ -631,8 +1014,13 @@
     document.body.appendChild(a); a.click(); a.remove();
     toast('下载已开始', 'ok');
   }
+  function lastBrowsePath() {
+    const list = [...fileTabs.values()].filter((t) => t.cid === focusID && t.kind === 'browse');
+    return list.length ? list[list.length - 1].path : '/';
+  }
   function currentDir() {
-    const p = (activeFileTab() || {}).path || '/';
+    const t = activeFileTab();
+    const p = (t && t.kind === 'browse') ? t.path : lastBrowsePath();
     return p.replace(/[\\/]+$/, '') || '/';
   }
   function baseName(p) {
@@ -654,6 +1042,7 @@
     hideFileMenu();
     try {
       if (act === 'download') { downloadFile(path); return; }
+      if (act === 'edit') { createEditorTab(focusID, path); return; }
       if (act === 'delete') {
         if (kind === 'dir' && !confirm('确认递归删除目录及其全部内容？\n' + path)) return;
         await api(fileOpURL('delete', path), { method: 'POST' });
@@ -675,19 +1064,16 @@
   function openFileMenu(ev, path, kind) {
     ev.stopPropagation();
     const menu = $('#fileCtxMenu');
-    const items = [
-      ['download', '下载', ''], ['delete', '删除', 'danger'],
-      ['move', '剪切', ''], ['copy', '复制', ''],
-      ['edit', '编辑', 'disabled'], ['rename', '改名', ''],
-    ];
+    const items = kind === 'dir'
+      ? [['download', '下载', ''], ['delete', '删除', 'danger'], ['move', '剪切', ''], ['copy', '复制', ''], ['rename', '改名', '']]
+      : [['download', '下载', ''], ['delete', '删除', 'danger'], ['move', '剪切', ''], ['copy', '复制', ''], ['edit', '编辑', ''], ['rename', '改名', '']];
     menu.innerHTML = items.map(([act, label, cls]) =>
-      `<button class="ctx-item ${cls}" data-act="${act}" data-path="${esc(path)}" data-kind="${esc(kind)}"${cls === 'disabled' ? ' disabled title="暂未实现"' : ''}>${label}</button>`
+      `<button class="ctx-item ${cls}" data-act="${act}" data-path="${esc(path)}" data-kind="${esc(kind)}">${label}</button>`
     ).join('');
     menu.style.left = Math.min(ev.clientX, window.innerWidth - 180) + 'px';
-    menu.style.top = Math.min(ev.clientY, window.innerHeight - 210) + 'px';
+    menu.style.top = Math.min(ev.clientY, window.innerHeight - 230) + 'px';
     menu.classList.remove('hidden');
     $$('[data-act]', menu).forEach((el) => {
-      if (el.disabled) return;
       el.onclick = (e) => { e.stopPropagation(); fileAction(el.dataset.act, el.dataset.path, el.dataset.kind); };
     });
   }
@@ -696,7 +1082,7 @@
 
   $('#fileNewTabBtn').onclick = () => {
     if (!focusID) return;
-    createFileTab(focusID, (activeFileTab() || {}).path || '/');
+    createFileTab(focusID, lastBrowsePath());
   };
   $('#fileMkdirBtn').onclick = async () => {
     if (!focusID) return;

@@ -23,8 +23,19 @@ type WebUIData struct {
 	WebUI    WebUIConfig                `json:"webui"`
 	General  WebUIGeneral               `json:"general"`
 	Transfer WebUITransfer              `json:"transfer"`
+	Editor   WebUIEditor                `json:"editor"`
 	Servers  []WebUIServer              `json:"servers"`
 	Clients  map[string]WebUIClientMeta `json:"clients"`
+}
+
+// WebUIEditor configures the staged text editor. Staging downloads a remote
+// file once to the commander host; the browser then edits it page by page and
+// only the changed pages are rebuilt and pushed back.
+type WebUIEditor struct {
+	PageBytes    int64 `json:"page_bytes"`
+	MaxFileMB    int64 `json:"max_file_mb"`
+	StageTTLMin  int   `json:"stage_ttl_min"`
+	StageQuotaMB int64 `json:"stage_quota_mb"`
 }
 
 type WebUIConfig struct {
@@ -87,6 +98,9 @@ func defaultWebUIData() WebUIData {
 		},
 		Transfer: WebUITransfer{
 			Compress: "zstd", ZstdLevel: "default", IdleTimeout: 300,
+		},
+		Editor: WebUIEditor{
+			PageBytes: 256 << 10, MaxFileMB: 64, StageTTLMin: 180, StageQuotaMB: 512,
 		},
 		Servers: []WebUIServer{},
 		Clients: map[string]WebUIClientMeta{},
@@ -154,6 +168,18 @@ func normalizeWebUIData(d WebUIData) WebUIData {
 	}
 	if d.Transfer.IdleTimeout <= 0 {
 		d.Transfer.IdleTimeout = def.Transfer.IdleTimeout
+	}
+	if d.Editor.PageBytes < 4096 || d.Editor.PageBytes > 4<<20 {
+		d.Editor.PageBytes = def.Editor.PageBytes
+	}
+	if d.Editor.MaxFileMB <= 0 || d.Editor.MaxFileMB > 4096 {
+		d.Editor.MaxFileMB = def.Editor.MaxFileMB
+	}
+	if d.Editor.StageTTLMin <= 0 || d.Editor.StageTTLMin > 1440 {
+		d.Editor.StageTTLMin = def.Editor.StageTTLMin
+	}
+	if d.Editor.StageQuotaMB < 16 || d.Editor.StageQuotaMB > 65536 {
+		d.Editor.StageQuotaMB = def.Editor.StageQuotaMB
 	}
 	if d.Servers == nil {
 		d.Servers = []WebUIServer{}
@@ -397,7 +423,7 @@ func (s *WebUIStore) TouchClients(ids map[string]WebUIClientMeta) error {
 	})
 }
 
-func (s *WebUIStore) UpdateSettings(cfg WebUIConfig, general WebUIGeneral, transfer WebUITransfer) error {
+func (s *WebUIStore) UpdateSettings(cfg WebUIConfig, general WebUIGeneral, transfer WebUITransfer, editor WebUIEditor) error {
 	return s.mutate(func(d *WebUIData) error {
 		if cfg.Port != 0 {
 			if cfg.Port < 1 || cfg.Port > 65535 {
@@ -431,6 +457,18 @@ func (s *WebUIStore) UpdateSettings(cfg WebUIConfig, general WebUIGeneral, trans
 		d.Transfer.MaxSize = transfer.MaxSize
 		d.Transfer.IdleTimeout = transfer.IdleTimeout
 		d.Transfer.Overwrite = transfer.Overwrite
+		if editor.PageBytes != 0 {
+			d.Editor.PageBytes = editor.PageBytes
+		}
+		if editor.MaxFileMB != 0 {
+			d.Editor.MaxFileMB = editor.MaxFileMB
+		}
+		if editor.StageTTLMin != 0 {
+			d.Editor.StageTTLMin = editor.StageTTLMin
+		}
+		if editor.StageQuotaMB != 0 {
+			d.Editor.StageQuotaMB = editor.StageQuotaMB
+		}
 		return nil
 	})
 }

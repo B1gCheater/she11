@@ -26,9 +26,11 @@ type WebUI struct {
 	store     *WebUIStore
 	sessions  *webUISessions
 	jobs      *webUIJobs
+	stages    *webUIStages
 	server    *http.Server
 	port      int
 	noBrowser bool
+	done      chan struct{}
 }
 
 // NewWebUI builds the local WebUI. base supplies TLS/resolver settings but is
@@ -40,7 +42,8 @@ func NewWebUI(base *Commander, store *WebUIStore, portOverride int, noBrowser bo
 	}
 	return &WebUI{
 		cmd: base, store: store, sessions: newWebUISessions(),
-		jobs: newWebUIJobs(), port: port, noBrowser: noBrowser,
+		jobs: newWebUIJobs(), stages: newWebUIStages(),
+		port: port, noBrowser: noBrowser, done: make(chan struct{}),
 	}
 }
 
@@ -71,8 +74,10 @@ func (w *WebUI) Run() error {
 		openBrowser(addr)
 	}
 	fmt.Fprintf(os.Stderr, "she11 WebUI listening on %s (Ctrl+C to stop)\n", addr)
+	go w.stageJanitor()
 	err = w.server.Serve(ln)
 	w.sessions.CloseAll()
+	w.stages.closeAll()
 	if err == http.ErrServerClosed {
 		return nil
 	}
@@ -84,6 +89,13 @@ func (w *WebUI) listenAddr() string { return fmt.Sprintf("127.0.0.1:%d", w.port)
 
 // Shutdown stops the HTTP server and all PTY sessions gracefully.
 func (w *WebUI) Shutdown(ctx context.Context) error {
+	if w.done != nil {
+		select {
+		case <-w.done:
+		default:
+			close(w.done)
+		}
+	}
 	if w.server == nil {
 		w.sessions.CloseAll()
 		return nil
@@ -173,6 +185,11 @@ func (w *WebUI) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/files/upload", w.handleFileUpload)
 	mux.HandleFunc("GET /api/files/progress", w.handleJob)
 	mux.HandleFunc("POST /api/files/cancel", w.handleFileCancel)
+	mux.HandleFunc("POST /api/files/stage", w.handleFileStage)
+	mux.HandleFunc("GET /api/files/stage/page", w.handleStagePage)
+	mux.HandleFunc("POST /api/files/stage/save", w.handleStageSave)
+	mux.HandleFunc("POST /api/files/stage/reload", w.handleStageReload)
+	mux.HandleFunc("DELETE /api/files/stage", w.handleStageDelete)
 }
 
 func mustSub(f fs.FS, dir string) fs.FS {
@@ -236,6 +253,7 @@ type webUIState struct {
 	WebUI    WebUIConfig                `json:"webui"`
 	General  WebUIGeneral               `json:"general"`
 	Transfer WebUITransfer              `json:"transfer"`
+	Editor   WebUIEditor                `json:"editor"`
 	Servers  []WebUIServerDTO           `json:"servers"`
 	Clients  map[string]WebUIClientMeta `json:"clients"`
 	Store    string                     `json:"store_path"`
@@ -252,7 +270,7 @@ func (w *WebUI) handleState(rw http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(rw, http.StatusOK, webUIState{
 		Version: d.Version, WebUI: d.WebUI, General: d.General, Transfer: d.Transfer,
-		Servers: servers, Clients: d.Clients, Store: w.store.Path(),
+		Editor: d.Editor, Servers: servers, Clients: d.Clients, Store: w.store.Path(),
 	})
 }
 
@@ -435,13 +453,14 @@ func (w *WebUI) handleSettings(rw http.ResponseWriter, r *http.Request) {
 		WebUI    WebUIConfig   `json:"webui"`
 		General  WebUIGeneral  `json:"general"`
 		Transfer WebUITransfer `json:"transfer"`
+		Editor   WebUIEditor   `json:"editor"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeAPIError(rw, http.StatusBadRequest, err)
 		return
 	}
 	// Never persist a non-loopback listen address: the field does not exist.
-	if err := w.store.UpdateSettings(req.WebUI, req.General, req.Transfer); err != nil {
+	if err := w.store.UpdateSettings(req.WebUI, req.General, req.Transfer, req.Editor); err != nil {
 		writeAPIError(rw, http.StatusBadRequest, err)
 		return
 	}

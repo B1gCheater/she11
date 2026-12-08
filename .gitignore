@@ -35,3 +35,6 @@ __pycache__/
 Thumbs.db
 .DS_Store
 *.swp
+
+# ===== Node tooling for the vendored WebUI editor bundle =====
+node_modules/

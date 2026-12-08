@@ -75,7 +75,7 @@ func TestWebUIStoreCRUDReload(t *testing.T) {
 	if err := s.SetClientMeta("k7jfe5qf", WebUIClientMeta{Alias: "开发机", Tags: []string{"dev"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateSettings(WebUIConfig{Port: 19090, Theme: "light"}, WebUIGeneral{Timeout: 20}, WebUITransfer{ZstdLevel: "best"}); err != nil {
+	if err := s.UpdateSettings(WebUIConfig{Port: 19090, Theme: "light"}, WebUIGeneral{Timeout: 20}, WebUITransfer{ZstdLevel: "best"}, WebUIEditor{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.UpdateServer(id, WebUIServer{Name: "hk2", Enabled: false}); err != nil {
@@ -115,7 +115,7 @@ func TestWebUIStoreInvalidPort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateSettings(WebUIConfig{Port: 70000}, WebUIGeneral{}, WebUITransfer{}); err == nil {
+	if err := s.UpdateSettings(WebUIConfig{Port: 70000}, WebUIGeneral{}, WebUITransfer{}, WebUIEditor{}); err == nil {
 		t.Fatal("invalid port was accepted")
 	}
 }
