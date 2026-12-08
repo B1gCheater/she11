@@ -160,7 +160,10 @@ table.tbl tr:hover td { background: var(--bg-hover); }
 .term-bar-left { justify-content: flex-start; }
 .term-sep { color: var(--text-3); font-family: var(--mono); font-size: 13px; user-select: none; }
 .term-tabs { display: flex; align-items: center; gap: 6px; overflow-x: auto; }
-.term-tab { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-input); font-family: var(--mono); font-size: 11.5px; color: var(--text-2); }
+.term-tab { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-input); font-family: var(--mono); font-size: 11.5px; color: var(--text-2); cursor: pointer; user-select: none; }
+.term-tab .x { cursor: pointer; }
+.btn, .icon-btn, .alias-btn, .ctx-item { cursor: pointer; user-select: none; }
+.btn:disabled, .icon-btn:disabled { cursor: not-allowed; }
 .term-tab.active { border-color: var(--accent-border); background: var(--accent-soft); color: var(--text-1); }
 .term-tab .x { opacity: .6; padding: 0 2px; }
 .term-tab .x:hover { color: var(--red); opacity: 1; }
@@ -209,6 +212,17 @@ table.tbl tr:hover td { background: var(--bg-hover); }
 .ctx-item:hover:not(:disabled) { background: var(--bg-hover); }
 .ctx-item.danger { color: var(--red); }
 .ctx-item:disabled { color: var(--text-3); cursor: not-allowed; }
+.dl-dock { position: fixed; left: 16px; bottom: 16px; width: 340px; max-height: 40vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; z-index: 98; }
+.dl-item { background: var(--bg-panel); border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px 10px; box-shadow: 0 8px 22px rgba(0,0,0,.28); }
+.dl-head { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.dl-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-1); }
+.dl-x { cursor: pointer; color: var(--text-2); font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: 4px; }
+.dl-x:hover { color: var(--red); background: var(--bg-hover); }
+.dl-bar { height: 5px; margin-top: 6px; border-radius: 3px; background: var(--bg-input); overflow: hidden; }
+.dl-fill { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
+.dl-fill.indeterminate { width: 35%; animation: dl-slide 1.1s ease-in-out infinite; }
+@keyframes dl-slide { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+.dl-meta { margin-top: 5px; font-family: var(--mono); font-size: 10.5px; color: var(--text-2); display: flex; justify-content: space-between; gap: 8px; }
 .toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 99; }
 .toast { background: var(--bg-panel); border: 1px solid var(--border-strong); box-shadow: var(--shadow); padding: 9px 13px; border-radius: 8px; font-size: 12px; display: flex; align-items: center; gap: 8px; animation: sl .18s; }
 .toast.err { border-left: 3px solid var(--red); }

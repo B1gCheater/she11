@@ -552,9 +552,82 @@
       $('#focusFilePreview').textContent = res.content || JSON.stringify(res, null, 2);
     } catch (e) { $('#focusFilePreview').textContent = '读取失败：' + e.message; }
   }
+  const dlJobs = new Map();
+  function dlMeta(job) {
+    const total = job.total > 0 ? fmtBytes(job.total) : '?';
+    const fill = job.item.querySelector('.dl-fill');
+    const status = job.item.querySelector('.dl-status');
+    const bytes = job.item.querySelector('.dl-bytes');
+    if (job.status === 'running') {
+      if (job.total > 0) {
+        fill.classList.remove('indeterminate');
+        fill.style.width = Math.min(100, (job.done / job.total) * 100) + '%';
+      } else {
+        fill.classList.add('indeterminate');
+      }
+      status.textContent = '下载中…';
+      bytes.textContent = fmtBytes(job.done) + ' / ' + total;
+    } else if (job.status === 'done') {
+      fill.classList.remove('indeterminate');
+      fill.style.width = '100%';
+      status.textContent = '已完成';
+      bytes.textContent = fmtBytes(job.done);
+    } else {
+      fill.classList.remove('indeterminate');
+      fill.style.width = '0';
+      status.textContent = job.status === 'cancelled' ? '已取消' : '失败';
+      bytes.textContent = '';
+    }
+  }
+  function dlFinish(job, status) {
+    job.status = status;
+    if (job.timer) { clearInterval(job.timer); job.timer = null; }
+    dlMeta(job);
+  }
+  async function dlPoll(job) {
+    if (!dlJobs.has(job.id) || job.status !== 'running') return;
+    try {
+      const j = await api('/api/files/progress?id=' + encodeURIComponent(job.id));
+      job.done = j.done || 0;
+      job.total = j.total || 0;
+      if (j.status && j.status !== 'running') {
+        dlFinish(job, j.status);
+        return;
+      }
+      dlMeta(job);
+    } catch (_) {
+      // The handler may not have registered the job yet; retry until the
+      // transfer finishes or the dock item is closed.
+      if (Date.now() - job.started > 15000) dlFinish(job, 'failed');
+    }
+  }
   function downloadFile(path) {
+    const id = 'dl-' + Date.now() + '-' + Math.floor(Math.random() * 1000000);
+    const item = document.createElement('div');
+    item.className = 'dl-item';
+    item.dataset.id = id;
+    item.innerHTML = `<div class="dl-head"><span class="dl-name" title="${esc(path)}">${esc(baseName(path))}</span>
+        <button class="dl-x" title="取消 / 移除">×</button></div>
+      <div class="dl-bar"><span class="dl-fill indeterminate"></span></div>
+      <div class="dl-meta"><span class="dl-status">准备中…</span><span class="dl-bytes"></span></div>`;
+    $('#dlDock').appendChild(item);
+    const job = { id, path, item, status: 'running', done: 0, total: 0, timer: null, started: Date.now() };
+    dlJobs.set(id, job);
+    item.querySelector('.dl-x').onclick = async () => {
+      if (job.status === 'running') {
+        try {
+          await api('/api/files/cancel?id=' + encodeURIComponent(id), { method: 'POST' });
+          dlFinish(job, 'cancelled');
+        } catch (e) { toast('取消失败：' + e.message, 'err'); }
+        return;
+      }
+      if (job.timer) clearInterval(job.timer);
+      dlJobs.delete(id);
+      item.remove();
+    };
+    job.timer = setInterval(() => dlPoll(job), 350);
     const a = document.createElement('a');
-    a.href = `/api/files/download?client_id=${encodeURIComponent(focusID)}&path=${encodeURIComponent(path)}`;
+    a.href = `/api/files/download?client_id=${encodeURIComponent(focusID)}&path=${encodeURIComponent(path)}&job_id=${encodeURIComponent(id)}`;
     document.body.appendChild(a); a.click(); a.remove();
     toast('下载已开始', 'ok');
   }
