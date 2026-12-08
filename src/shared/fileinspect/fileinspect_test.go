@@ -8,6 +8,58 @@ import (
 	"testing"
 )
 
+func TestDeleteFileDirAndSymlink(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(dir, "sub")
+	if err := os.MkdirAll(filepath.Join(sub, "deep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "deep", "b.txt"), []byte("y"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Delete(file)
+	if err != nil || !res.OK || res.Kind != KindFile {
+		t.Fatalf("delete file: res=%+v err=%v", res, err)
+	}
+	if _, err := os.Lstat(file); !os.IsNotExist(err) {
+		t.Fatalf("file still exists: %v", err)
+	}
+
+	res, err = Delete(sub)
+	if err != nil || !res.OK || res.Kind != KindDir {
+		t.Fatalf("delete dir: res=%+v err=%v", res, err)
+	}
+	if _, err := os.Lstat(sub); !os.IsNotExist(err) {
+		t.Fatalf("dir still exists: %v", err)
+	}
+
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink("nowhere", link); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	res, err = Delete(link)
+	if err != nil || res.Kind != KindSymlink {
+		t.Fatalf("delete symlink: res=%+v err=%v", res, err)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("symlink still exists: %v", err)
+	}
+
+	for _, bad := range []string{"", ".", "..", "/"} {
+		if _, err := Delete(bad); err == nil {
+			t.Fatalf("unsafe path %q accepted", bad)
+		}
+	}
+	if _, err := Delete(filepath.Join(dir, "missing")); !os.IsNotExist(err) {
+		t.Fatalf("missing path err = %v, want IsNotExist", err)
+	}
+}
+
 func TestListOffsetPastEndReturnsEmptyPage(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"a", "b"} {

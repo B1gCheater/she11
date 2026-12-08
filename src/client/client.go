@@ -48,6 +48,8 @@ func clientCaps() []string {
 		proto.CapFileZstd,
 		proto.CapFileGzip,
 		proto.CapFileInspect,
+		proto.CapFileDelete,
+		proto.CapFileOps,
 	}
 }
 
@@ -563,6 +565,12 @@ func (c *Client) startSession(o proto.OpenSession, stm transport.Stream, ctl *fr
 		return
 	case proto.ModeFileStat, proto.ModeFileList, proto.ModeFileRead:
 		c.runFileInspect(o, stm, ctl, state)
+		return
+	case proto.ModeFileDelete:
+		c.runFileDelete(o, stm, ctl, state)
+		return
+	case proto.ModeFileMkdir, proto.ModeFileRename, proto.ModeFileCopy, proto.ModeFileMove:
+		c.runFileOps(o, stm, ctl, state)
 		return
 	}
 	spec, err := shell.Resolve(o.Shell)

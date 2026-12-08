@@ -696,6 +696,7 @@ func (s *Server) handleOpen(cmdr *commanderHandle, o proto.Open) {
 		Cwd:       o.Cwd,
 		Env:       o.Env,
 		Path:      o.Path,
+		Dest:      o.Dest,
 		Kind:      o.Kind,
 		Size:      o.Size,
 		Files:     o.Files,

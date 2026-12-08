@@ -61,14 +61,19 @@ const (
 // one-shot path with tagged stdout/stderr frames. A client must reject any
 // mode it does not know instead of treating it as interactive.
 const (
-	ModePTY      = "pty"
-	ModeExec     = "exec"
-	ModeExecPipe = "exec_pipe"
-	ModeFileGet  = "file_get"  // commander pulls a file/dir from the client
-	ModeFilePut  = "file_put"  // commander pushes a file/dir to the client
-	ModeFileStat = "file_stat" // structured Lstat, result as JSON on the data stream
-	ModeFileList = "file_list" // paginated directory listing, JSON on the data stream
-	ModeFileRead = "file_read" // bounded text/base64 read, JSON on the data stream
+	ModePTY        = "pty"
+	ModeExec       = "exec"
+	ModeExecPipe   = "exec_pipe"
+	ModeFileGet    = "file_get"    // commander pulls a file/dir from the client
+	ModeFilePut    = "file_put"    // commander pushes a file/dir to the client
+	ModeFileStat   = "file_stat"   // structured Lstat, result as JSON on the data stream
+	ModeFileList   = "file_list"   // paginated directory listing, JSON on the data stream
+	ModeFileRead   = "file_read"   // bounded text/base64 read, JSON on the data stream
+	ModeFileDelete = "file_delete" // remove a file or directory tree, JSON result on the data stream
+	ModeFileMkdir  = "file_mkdir"  // create a directory tree
+	ModeFileRename = "file_rename" // rename a path on the client
+	ModeFileCopy   = "file_copy"   // copy a file/tree locally on the client
+	ModeFileMove   = "file_move"   // move a file/tree locally on the client
 )
 
 // Compression modes for file transfer. "none" still uses a tar container for
@@ -102,6 +107,8 @@ const (
 	CapFileZstd    = "file_zstd"
 	CapFileGzip    = "file_gzip"
 	CapFileInspect = "file_inspect" // structured stat/list/read (file_list, file_stat, file_read)
+	CapFileDelete  = "file_delete"  // file_delete (files and directory trees)
+	CapFileOps     = "file_ops"     // file_mkdir / file_rename / file_copy / file_move
 
 	// Relay features, advertised in HelloAck.Features. A commander must not
 	// send fields a relay cannot forward: an old relay decodes Open into a
@@ -245,10 +252,11 @@ type Open struct {
 	Symlinks  string `json:"symlinks,omitempty"`  // skip | keep
 	MaxSize   int64  `json:"max_size,omitempty"`  // receiver-side cap, 0 = unlimited
 
-	// Structured inspection (ModeFileStat / ModeFileList / ModeFileRead).
-	Offset   int   `json:"offset,omitempty"`    // file_list: first entry index
-	Limit    int   `json:"limit,omitempty"`     // file_list: max entries in one page
-	MaxBytes int64 `json:"max_bytes,omitempty"` // file_read: cap on returned bytes
+	// Client-local file operations (rename/copy/move) and inspection.
+	Dest     string `json:"dest,omitempty"`      // destination path on the client
+	Offset   int    `json:"offset,omitempty"`    // file_list: first entry index
+	Limit    int    `json:"limit,omitempty"`     // file_list: max entries in one page
+	MaxBytes int64  `json:"max_bytes,omitempty"` // file_read: cap on returned bytes
 }
 
 // OpenResult reports the session setup outcome.
@@ -290,6 +298,7 @@ type OpenSession struct {
 	Preserve  bool   `json:"preserve,omitempty"`
 	Symlinks  string `json:"symlinks,omitempty"`
 	MaxSize   int64  `json:"max_size,omitempty"`
+	Dest      string `json:"dest,omitempty"`
 	Offset    int    `json:"offset,omitempty"`
 	Limit     int    `json:"limit,omitempty"`
 	MaxBytes  int64  `json:"max_bytes,omitempty"`

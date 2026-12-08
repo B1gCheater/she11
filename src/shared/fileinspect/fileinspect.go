@@ -30,6 +30,8 @@ const (
 var (
 	ErrIsDir  = errors.New("file_inspect: path is a directory")
 	ErrIsLink = errors.New("file_inspect: path is a symlink")
+	ErrExists = errors.New("file_inspect: destination already exists")
+	ErrUnsafe = errors.New("file_inspect: unsafe path")
 )
 
 // Entry is one filesystem object. Paths are absolute-or-relative as seen on
@@ -59,6 +61,17 @@ type ListResult struct {
 	Truncated  bool    `json:"truncated"`
 	NextOffset int     `json:"next_offset,omitempty"`
 }
+
+// OpResult is the payload of every client-local file operation. Kind reports
+// the source kind (or the created kind for mkdir).
+type OpResult struct {
+	OK   bool   `json:"ok"`
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+}
+
+// DeleteResult is kept as an alias so existing callers keep compiling.
+type DeleteResult = OpResult
 
 // ReadResult is the file_read payload. Content is UTF-8 text when encoding is
 // "text", otherwise standard base64 of the raw bytes.
@@ -196,6 +209,26 @@ func Read(path string, maxBytes int64) (*ReadResult, error) {
 		Path: path, Kind: KindFile, Bytes: int64(len(buf)),
 		Encoding: encoding, Content: content, Truncated: truncated,
 	}, nil
+}
+
+// Delete removes a file, symlink, or directory tree. os.RemoveAll is used for
+// every kind: it removes a symlink itself without following it, and recurses
+// into real directories. The guard rejects paths that could resolve to a
+// filesystem root or the current directory, so a typo can never wipe a drive.
+func Delete(path string) (*DeleteResult, error) {
+	clean, err := safePath(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(clean)
+	if err != nil {
+		return nil, err
+	}
+	kind := kindOf(info)
+	if err := os.RemoveAll(clean); err != nil {
+		return nil, err
+	}
+	return &DeleteResult{OK: true, Path: clean, Kind: kind}, nil
 }
 
 // looksBinary catches bytes an AI should never receive as a raw text string:
