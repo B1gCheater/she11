@@ -102,12 +102,20 @@ name     = "张三"
 password = "CHANGE-ME-zhang-password"
 
 # -----------------------------------------------------------------------------
-# LIMITS - these protect the relay process only. The per-client shell cap is a
-# client-side setting (--max-shell) and is enforced by the client itself.
+# LIMITS - these protect the relay process only.
+#
+# max_commander is the number of live commander/operator connections to THIS
+# relay (CLI, MCP, and each open WebUI PTY terminal holds one). It is NOT the
+# number of shells a client may run.
+#
+# max_shell is a different, client-side limit: it is compiled into the client
+# with `builder.py client --max-shell N` (0 = unlimited) and enforced by the
+# client itself. Changing max_shell does not affect max_commander, and vice
+# versa.
 # 0 means unlimited everywhere.
 # -----------------------------------------------------------------------------
 [limits]
-max_commander      = 20       # concurrent commander connections
+max_commander      = 10       # concurrent commander connections (not shells)
 max_clients        = 2000     # registered client connections (one per transport)
 max_sessions_total = 0        # relay sessions on this server
 open_shell_timeout = 5        # seconds to wait for OPEN -> SESSION_ACCEPT
