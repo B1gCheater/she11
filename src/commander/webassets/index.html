@@ -4,6 +4,24 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>she11 Commander · WebUI</title>
+<script>
+/* Desktop-only guard for browsers the server cannot identify by UA, most
+   notably iPadOS which reports a Macintosh user agent. Keep this before the
+   stylesheets so a phone never paints the desktop layout. */
+(function () {
+  try {
+    if (location.search.indexOf('desktop=1') >= 0) {
+      localStorage.setItem('she11.desktop', '1');
+      return;
+    }
+    if (localStorage.getItem('she11.desktop') === '1') return;
+    var touch = (navigator.maxTouchPoints || 0) > 1;
+    var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    var narrow = Math.min(screen.width, screen.height) < 600;
+    if (touch && coarse && narrow) location.replace('/desktop-required');
+  } catch (e) {}
+})();
+</script>
 <link rel="stylesheet" href="/vendor/xterm.css">
 <link rel="stylesheet" href="/app.css">
 </head>

@@ -160,6 +160,7 @@ func (w *WebUI) routes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /", w.handleIndex)
 	mux.HandleFunc("GET /client/", w.handleIndex)
+	mux.HandleFunc("GET /desktop-required", w.handleDesktopRequired)
 	mux.HandleFunc("GET /favicon.ico", func(rw http.ResponseWriter, r *http.Request) {
 		rw.WriteHeader(http.StatusNoContent)
 	})
@@ -201,6 +202,18 @@ func mustSub(f fs.FS, dir string) fs.FS {
 }
 
 func (w *WebUI) handleIndex(rw http.ResponseWriter, r *http.Request) {
+	// Phones and tablets never get the SPA: no scripts, fonts or editor bundle
+	// are sent. /?desktop=1 is the explicit escape hatch for false positives.
+	if isMobileRequest(r) {
+		writeDesktopOnly(rw)
+		return
+	}
+	if r.URL.Query().Get("desktop") == "1" {
+		http.SetCookie(rw, &http.Cookie{
+			Name: "she11_desktop", Value: "1", Path: "/",
+			MaxAge: 30 * 24 * 60 * 60, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		})
+	}
 	raw, err := webAssets.ReadFile("webassets/index.html")
 	if err != nil {
 		http.Error(rw, "embedded UI missing: "+err.Error(), http.StatusInternalServerError)
