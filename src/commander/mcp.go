@@ -107,7 +107,7 @@ func boolArg(args map[string]interface{}, key string) bool {
 
 // MCP runs the MCP server. mode: "stdio" (local, no token) | "http"
 // (plain HTTP POST /mcp, optional Bearer token; intended for loopback use
-// unless you tunnel it yourself — TLS is a deliberate non-goal for now).
+// unless you tunnel it yourself - TLS is a deliberate non-goal for now).
 func (c *Commander) MCP(mode, listen, token string) int {
 	if len(c.cfg.Servers) == 0 {
 		fmt.Fprintln(os.Stderr, "mcp: no servers configured (she11_commander.toml)")
@@ -550,7 +550,7 @@ var mcpTools = []map[string]interface{}{
 		"name": "shell_read",
 		"description": "Read a session's new output, returning after quiet_ms of silence or timeout_ms, whichever comes first. " +
 			"Incremental: each call returns only bytes produced since the previous call. " +
-			"IMPORTANT: a successful read means 'output went quiet', NOT 'the command finished' — a program that pauses longer than quiet_ms looks identical to a finished one. " +
+			"IMPORTANT: a successful read means 'output went quiet', NOT 'the command finished' - a program that pauses longer than quiet_ms looks identical to a finished one. " +
 			"Keep reading until you see the completion you expect, or until the call reports session_exited. " +
 			"Output is sanitized by default (terminal escape sequences stripped); pass raw_output=true for unmodified bytes.",
 		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
@@ -579,7 +579,7 @@ var mcpTools = []map[string]interface{}{
 	{
 		"name": "exec",
 		"description": "Run a one-shot command on a client in a FRESH process and return its output and exit status. " +
-			"No state carries over: cwd, environment variables and shell variables from a previous exec are gone — use start_shell for a persistent session. " +
+			"No state carries over: cwd, environment variables and shell variables from a previous exec are gone - use start_shell for a persistent session. " +
 			"The command string is handed to the remote shell, so use that platform's syntax (Windows cmd/pwsh vs POSIX). " +
 			"By default the command runs without a terminal (exec_backend=pipe): stdout and stderr are captured separately and no ConPTY is created. " +
 			"Pass tty=true to force the legacy terminal backend, where the two channels are merged by the OS and stdout/stderr are null. " +
@@ -654,7 +654,7 @@ var mcpTools = []map[string]interface{}{
 		"name": "file_stat",
 		"description": "Stat one path on a client and return structured metadata (kind, size, mode, mtime, symlink target). " +
 			"path is on the CLIENT, not on the AI caller. Uses Lstat: a final symlink is reported, not followed. " +
-			"No shell, no quoting, no local staging — prefer this over exec for 'does this path exist / what is it'.",
+			"No shell, no quoting, no local staging - prefer this over exec for 'does this path exist / what is it'.",
 		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
 			"client_id": map[string]interface{}{"type": "string", "description": "Client id: full value, or a unique prefix across the merged fleet."},
 			"path":      map[string]interface{}{"type": "string", "description": "Path on the target client (absolute or client-relative)."},
@@ -747,7 +747,7 @@ var mcpTools = []map[string]interface{}{
 		"description": "Read up to max_bytes from a regular file on a client and return the content directly in structuredContent. " +
 			"path is on the CLIENT, not on the AI caller; no download, no local filesystem access needed. " +
 			"UTF-8 files come back as encoding=text; binary files as encoding=base64. truncated=true means only the first max_bytes were read. " +
-			"Directories and symlinks are rejected — use file_list or file_stat for those.",
+			"Directories and symlinks are rejected - use file_list or file_stat for those.",
 		"inputSchema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
 			"client_id": map[string]interface{}{"type": "string", "description": "Client id: full value, or a unique prefix across the merged fleet."},
 			"path":      map[string]interface{}{"type": "string", "description": "Regular-file path on the target client."},

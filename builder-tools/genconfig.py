@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""genconfig.py — regenerate src/shared/gen/config_gen.go from build inputs.
+"""genconfig.py - regenerate src/shared/gen/config_gen.go from build inputs.
 Used by builder.py and by the dev bootstrap."""
 
 import argparse

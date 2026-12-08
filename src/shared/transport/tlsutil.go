@@ -14,7 +14,7 @@ import (
 
 // BuildPinnedClientTLS builds a client-side tls.Config that pins the
 // embedded server certificate: exact DER match + validity + self-signature.
-// This is cert pinning, not CA-path validation — the embedded cert IS the
+// This is cert pinning, not CA-path validation - the embedded cert IS the
 // single trust anchor (rotation = recompile, by design).
 func BuildPinnedClientTLS(certPEM string) (*tls.Config, error) {
 	block, _ := pem.Decode([]byte(certPEM))

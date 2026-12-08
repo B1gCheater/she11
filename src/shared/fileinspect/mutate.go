@@ -132,7 +132,7 @@ func Copy(src, dst string, overwrite bool) (*OpResult, error) {
 
 // Move cuts a path locally. os.Rename is tried first; cross-device failures
 // fall back to copy+delete. If the final delete fails both copies remain and
-// the error is reported — nothing is silently discarded.
+// the error is reported - nothing is silently discarded.
 func Move(src, dst string, overwrite bool) (*OpResult, error) {
 	s, d, info, err := opPaths(src, dst)
 	if err != nil {

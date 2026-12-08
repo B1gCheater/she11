@@ -9,7 +9,7 @@ import (
 // TestRenderCheckTextExact keeps the --check-server text layout byte-stable:
 // dynamic widths, " | " separators, a dashed rule under the header, short
 // ok/error marks, the reachable summary and full error details below the
-// table — the same shape as --list-client.
+// table - the same shape as --list-client.
 func TestRenderCheckTextExact(t *testing.T) {
 	rows := []checkRow{
 		{name: "relay-1", addr: "hk.example.com:2079", status: "ok", clients: 2, uptime: 86400},

@@ -405,7 +405,7 @@ func (c *Client) heartbeatLoop(conn transport.Conn, ctl *frame.Control, stop cha
 			return
 		case <-t.C:
 			if err := ctl.Send(proto.THeartbeat, proto.Heartbeat{ActiveSessions: c.sessionCount()}); err != nil {
-				logx.Printf("heartbeat send failed: %v — closing connection", err)
+				logx.Printf("heartbeat send failed: %v - closing connection", err)
 				_ = conn.CloseWithError(0, "heartbeat write failed")
 				return
 			}
@@ -468,7 +468,7 @@ func (c *Client) sessionCount() int {
 }
 
 // handleReverseStream reads the 8-byte sid header and stashes the stream
-// for the pairing dispatcher (one owner only — no double dispatch).
+// for the pairing dispatcher (one owner only - no double dispatch).
 func (c *Client) handleReverseStream(stm transport.Stream, ctl *frame.Control) {
 	var raw [8]byte
 	if _, err := io.ReadFull(stm, raw[:]); err != nil {

@@ -19,7 +19,7 @@ import (
 // mutexName is injected at build time by builder.py (--mutex).
 var mutexName string
 
-const usage = `commander — operator console
+const usage = `commander - operator console
 
 usage:
   commander [-c CONFIG] [options]
@@ -326,7 +326,7 @@ func firstNonEmpty(a ...string) string {
 // transferUsage is the help for one file-transfer subcommand.
 func transferUsage(kind string) string {
 	if kind == "upload" {
-		return `upload — push a local file or directory to a client
+		return `upload - push a local file or directory to a client
 
 usage:
   commander upload [options] ID LOCAL REMOTE
@@ -349,7 +349,7 @@ options:
   -h, --help
 `
 	}
-	return `download — pull a file or directory from a client
+	return `download - pull a file or directory from a client
 
 usage:
   commander download [options] ID REMOTE [LOCAL]

@@ -233,7 +233,7 @@ func Delete(path string) (*DeleteResult, error) {
 
 // looksBinary catches bytes an AI should never receive as a raw text string:
 // NUL, non-whitespace control characters, DEL, and invalid UTF-8. utf8.Valid
-// alone is not enough — many binary headers are valid ASCII + NUL bytes.
+// alone is not enough - many binary headers are valid ASCII + NUL bytes.
 func looksBinary(buf []byte) bool {
 	for _, b := range buf {
 		if b == 0 || b == 0x7f {
