@@ -443,12 +443,11 @@
   // arrows, so a terminal never depends on fonts installed on the host.
   // "jetbrains" is the default when no valid value is stored.
   const TERM_FONTS = {
-    jetbrains: { stack: "'she11 JetBrains', monospace", label: 'JetBrains Mono' },
-    fira: { stack: "'she11 Fira Code', monospace", label: 'Fira Code' },
+    jetbrains: "'she11 JetBrains', monospace",
+    fira: "'she11 Fira Code', monospace",
   };
   const EMOJI_FALLBACK = ", 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji'";
-  function termFontDef(id) { return TERM_FONTS[id] || TERM_FONTS.jetbrains; }
-  function termFontFamily(id) { return termFontDef(id).stack; }
+  function termFontFamily(id) { return TERM_FONTS[id] || TERM_FONTS.jetbrains; }
 
   async function applyTerminalFont(id) {
     const family = termFontFamily(id) + EMOJI_FALLBACK;
@@ -470,12 +469,8 @@
   }
 
   function renderFontPreview(id) {
-    const line = $('#termFontPreviewLine'), note = $('#termFontNote');
-    if (!line || !note) return;
-    const def = termFontDef(id);
-    line.style.fontFamily = termFontFamily(id);
-    note.textContent = def.label + ' ships with the WebUI; no system font is used.';
-    note.className = 'font-preview-note';
+    const line = $('#termFontPreviewLine');
+    if (line) line.style.fontFamily = termFontFamily(id);
   }
 
   // xterm.js ships UnicodeV6 as its only width table. It counts emoji in
