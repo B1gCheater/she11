@@ -438,30 +438,83 @@
 
   function termFontPx(pct) { return Math.max(6, Math.round(13 * pct / 100)); }
 
-  // Preset ids are whitelisted by the server (webui_store.go). Every preset
+  // Preset ids are whitelisted by the server (webui_store.go). Every stack
   // ends in the bundled font so missing system fonts still get complete
-  // box-drawing and block glyphs. The modern width provider below applies
-  // regardless of which font is selected.
+  // box-drawing and block glyphs. Only the two bundled entries are guaranteed
+  // to exist; the rest name fonts installed on the user's machine, so the
+  // settings panel reports whether they were actually resolved. Without that,
+  // a missing font silently falls back and the selector looks broken.
   const TERM_FONTS = {
-    bundled: "'she11 Mono', 'DejaVu Sans Mono', monospace",
-    jetbrains: "'JetBrains Mono', 'she11 Mono', monospace",
-    cascadia: "'Cascadia Code', 'Cascadia Mono', 'she11 Mono', monospace",
-    consolas: "Consolas, 'she11 Mono', monospace",
-    menlo: "Menlo, Monaco, 'she11 Mono', monospace",
-    noto: "'Noto Sans Mono', 'she11 Mono', monospace",
-    dejavu: "'DejaVu Sans Mono', 'she11 Mono', monospace",
-    system: "ui-monospace, SFMono-Regular, Menlo, Consolas, 'she11 Mono', monospace",
+    bundled: { stack: "'she11 Mono', 'DejaVu Sans Mono', monospace", bundled: true, label: 'bundled DejaVu Sans Mono' },
+    jetbrains: { stack: "'she11 JetBrains', 'she11 Mono', monospace", bundled: true, label: 'bundled JetBrains Mono' },
+    cascadia: { stack: "'Cascadia Code', 'Cascadia Mono', 'she11 Mono', monospace", probe: 'Cascadia Code' },
+    consolas: { stack: "Consolas, 'she11 Mono', monospace", probe: 'Consolas' },
+    menlo: { stack: "Menlo, Monaco, 'she11 Mono', monospace", probe: 'Menlo' },
+    noto: { stack: "'Noto Sans Mono', 'she11 Mono', monospace", probe: 'Noto Sans Mono' },
+    dejavu: { stack: "'DejaVu Sans Mono', 'she11 Mono', monospace", probe: 'DejaVu Sans Mono' },
+    system: { stack: "ui-monospace, SFMono-Regular, Menlo, Consolas, 'she11 Mono', monospace", system: true },
   };
-  function termFontFamily(id) { return TERM_FONTS[id] || TERM_FONTS.bundled; }
+  const EMOJI_FALLBACK = ", 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji'";
+  function termFontDef(id) { return TERM_FONTS[id] || TERM_FONTS.bundled; }
+  function termFontFamily(id) { return termFontDef(id).stack; }
+
+  // Canvas probe: measuring the same string with and without the candidate
+  // family tells us whether the browser really resolved it. Cached because
+  // the settings view re-renders on every state load.
+  const fontProbeCache = new Map();
+  function fontInstalled(name) {
+    if (!name) return true;
+    if (fontProbeCache.has(name)) return fontProbeCache.get(name);
+    let ok = true;
+    try {
+      const ctx = document.createElement('canvas').getContext('2d');
+      const probe = 'mmmmmmmmmmlliWWQ@#%&';
+      ctx.font = '72px monospace';
+      const base = ctx.measureText(probe).width;
+      ctx.font = '72px "' + name + '", monospace';
+      ok = Math.abs(ctx.measureText(probe).width - base) > 0.01;
+    } catch (_) {}
+    fontProbeCache.set(name, ok);
+    return ok;
+  }
+
   async function applyTerminalFont(id) {
-    const family = termFontFamily(id);
+    const family = termFontFamily(id) + EMOJI_FALLBACK;
     for (const sess of termSessions.values()) {
       sess.term.options.fontFamily = family;
+      try { sess.term.clearTextureAtlas(); } catch (_) {}
     }
     // Measure after the font is actually available, otherwise FitAddon sees
-    // a fallback font and computes the wrong number of columns.
+    // a fallback font and computes the wrong number of columns. Explicitly
+    // request the family first: a bundled face is not downloaded until it is
+    // used, and canvas text does not repaint itself when it arrives.
+    try { await document.fonts.load('13px ' + family); } catch (_) {}
     try { await document.fonts.ready; } catch (_) {}
-    for (const sess of termSessions.values()) sendResize(sess);
+    for (const sess of termSessions.values()) {
+      try { sess.term.refresh(0, sess.term.rows - 1); } catch (_) {}
+      sendResize(sess);
+    }
+    renderFontPreview(id);
+  }
+
+  function renderFontPreview(id) {
+    const line = $('#termFontPreviewLine'), note = $('#termFontNote');
+    if (!line || !note) return;
+    const def = termFontDef(id);
+    line.style.fontFamily = termFontFamily(id);
+    if (def.bundled) {
+      note.textContent = def.label + ' is bundled with the WebUI and works on every device.';
+      note.className = 'font-preview-note';
+    } else if (def.system) {
+      note.textContent = 'Uses the operating system monospace family.';
+      note.className = 'font-preview-note';
+    } else if (!fontInstalled(def.probe)) {
+      note.textContent = def.probe + ' is not installed on this device, so the bundled font is shown instead.';
+      note.className = 'font-preview-note warn';
+    } else {
+      note.textContent = 'Using the ' + def.probe + ' installed on this device.';
+      note.className = 'font-preview-note';
+    }
   }
 
   // xterm.js ships UnicodeV6 as its only width table. It counts emoji in
@@ -522,8 +575,7 @@
       // glyphs at one fixed cell width. Local fonts with missing glyphs make
       // the browser substitute a different face mid-row, which visually
       // twists opencode/Claude Code's vertical rules and clips half blocks.
-      fontFamily: termFontFamily((state.webui && state.webui.terminal_font) || 'bundled') +
-        ", 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji'",
+      fontFamily: termFontFamily((state.webui && state.webui.terminal_font) || 'bundled') + EMOJI_FALLBACK,
       fontSize: termFontPx(inheritPct),
       cursorBlink: true, scrollback: 8000, allowProposedApi: true,
       theme: { background: '#06080c', foreground: '#d8e1eb', cursor: '#38bdf8', selectionBackground: 'rgba(56,189,248,.30)' },
@@ -536,6 +588,16 @@
 
     const sess = { key, cid: c.id, term, fit, el, ws: null, shell: $('#focusShellSelect').value || '', fontPct: inheritPct, closedByUser: false, disposed: false };
     termSessions.set(key, sess);
+    // Re-measure once the webfont lands; a fresh page may open the terminal
+    // before the face has been downloaded.
+    const fontID = (state.webui && state.webui.terminal_font) || 'bundled';
+    if (document.fonts && document.fonts.load) {
+      document.fonts.load(termFontPx(inheritPct) + 'px ' + termFontFamily(fontID)).then(() => {
+        if (sess.disposed) return;
+        try { term.clearTextureAtlas(); } catch (_) {}
+        sendResize(sess);
+      }).catch(() => {});
+    }
     term.onData((data) => {
       if (sess.ws && sess.ws.readyState === WebSocket.OPEN) sess.ws.send(new TextEncoder().encode(data));
     });
@@ -1453,7 +1515,9 @@
     $('#cfgWebPort').value = w.port || 18080;
     $('#cfgTheme').value = w.theme || 'dark';
     $('#cfgTermFont').value = TERM_FONTS[w.terminal_font] ? w.terminal_font : 'bundled';
+    renderFontPreview($('#cfgTermFont').value);
   }
+  $('#cfgTermFont').onchange = () => renderFontPreview($('#cfgTermFont').value);
   $('#refreshSettingsBtn').onclick = () => loadState().then(renderSettings);
   $('#saveSettingsBtn').onclick = async () => {
     const body = {
