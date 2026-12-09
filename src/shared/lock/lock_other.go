@@ -5,8 +5,8 @@ package lock
 
 import (
 	"errors"
-	"fmt"
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
@@ -18,7 +18,7 @@ func Acquire(name string) (func(), error) {
 	if name == "" {
 		return func() {}, nil
 	}
-	path := fmt.Sprintf("/tmp/%s.lock", name)
+	path := filepath.Join(os.TempDir(), name+".lock")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
