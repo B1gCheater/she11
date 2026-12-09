@@ -42,6 +42,16 @@ type WebUIConfig struct {
 	Port                  int    `json:"port"`
 	Theme                 string `json:"theme"`
 	ShowOfflineRemembered bool   `json:"show_offline_remembered"`
+	// TerminalFont is a preset id from the WebUI font list, never a raw CSS
+	// font-family string. "bundled" (or empty) uses the embedded font.
+	TerminalFont string `json:"terminal_font,omitempty"`
+}
+
+// terminalFontPresets mirrors the ids in webassets/app.js. Keeping the
+// whitelist here prevents arbitrary CSS from being persisted through the API.
+var terminalFontPresets = map[string]bool{
+	"bundled": true, "jetbrains": true, "cascadia": true, "consolas": true,
+	"menlo": true, "noto": true, "dejavu": true, "system": true,
 }
 
 type WebUIGeneral struct {
@@ -445,6 +455,12 @@ func (s *WebUIStore) UpdateSettings(cfg WebUIConfig, general WebUIGeneral, trans
 		}
 		if cfg.Theme != "" {
 			d.WebUI.Theme = cfg.Theme
+		}
+		if cfg.TerminalFont != "" {
+			if !terminalFontPresets[cfg.TerminalFont] {
+				return fmt.Errorf("webui.terminal_font: unknown preset %q", cfg.TerminalFont)
+			}
+			d.WebUI.TerminalFont = cfg.TerminalFont
 		}
 		d.WebUI.ShowOfflineRemembered = cfg.ShowOfflineRemembered
 		if general.ShellType != "" {

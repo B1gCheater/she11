@@ -120,6 +120,23 @@ func TestWebUIStoreInvalidPort(t *testing.T) {
 	}
 }
 
+func TestWebUIStoreTerminalFontPreset(t *testing.T) {
+	s, err := NewWebUIStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateSettings(WebUIConfig{TerminalFont: "jetbrains"}, WebUIGeneral{}, WebUITransfer{}, WebUIEditor{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Snapshot().WebUI.TerminalFont; got != "jetbrains" {
+		t.Fatalf("terminal font lost: %q", got)
+	}
+	// Arbitrary CSS must never be persisted through the settings API.
+	if err := s.UpdateSettings(WebUIConfig{TerminalFont: "mono'; color:red"}, WebUIGeneral{}, WebUITransfer{}, WebUIEditor{}); err == nil {
+		t.Fatal("invalid terminal font preset was accepted")
+	}
+}
+
 func TestWebUIStoreConcurrent(t *testing.T) {
 	s, err := NewWebUIStore(t.TempDir())
 	if err != nil {

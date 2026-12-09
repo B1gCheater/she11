@@ -114,10 +114,18 @@ func (w *WebUI) handleTerminal(rw http.ResponseWriter, r *http.Request) {
 		_ = conn.Close(websocket.StatusPolicyViolation, err.Error())
 		return
 	}
+	// The browser's xterm.js is a real terminal: it answers DA, CPR and
+	// OSC 10/11 itself, with the actual theme colours and cursor position.
+	// Tell the agent this session has a human terminal ("cli") so it does not
+	// inject fake answers on top of xterm.js's own ones. Older agents already
+	// understand "cli"; a "webui" operator would make them synthesize replies
+	// with #1f1f1f/#f0f0f0 colours and a bogus 1;1 cursor report, which rich
+	// TUIs use for layout and colour detection (broken box lines, half emoji).
+	// It also makes the agent forward COLORTERM=truecolor from this Open.
 	o := proto.Open{
 		ClientID: realID, Shell: shell, Mode: proto.ModePTY,
 		Term: "xterm-256color", ColorTerm: "truecolor",
-		Cols: cols, Rows: rows, Operator: "webui",
+		Cols: cols, Rows: rows, Operator: "cli",
 	}
 	stm, sid, err := c.openSession(lc, o)
 	if err != nil {

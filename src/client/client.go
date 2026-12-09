@@ -613,9 +613,12 @@ func (c *Client) runPTYSession(o proto.OpenSession, stm transport.Stream, ctl *f
 		"TERM="+termOfDefault(o.Term),
 		"SHE11_SESSION="+o.SessionID,
 		"SHE11_OPERATOR="+o.Operator)
-	if o.Operator == "cli" {
-		// The display belongs to the commander, not this machine. Clear a
-		// locally inherited COLORTERM when the commander did not advertise it.
+	if o.Operator == "cli" || o.Operator == "webui" {
+		// The display belongs to the operator's terminal, not this machine:
+		// a local tty for "cli", xterm.js in the browser for "webui". Use
+		// exactly what the commander advertised, clearing any COLORTERM
+		// inherited from the agent process. WebUI advertises truecolor, so
+		// rich TUIs no longer fall back to 256-colour rendering.
 		env = append(env, "COLORTERM="+o.ColorTerm)
 	}
 	args := spec.Args()

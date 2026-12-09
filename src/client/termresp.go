@@ -6,11 +6,17 @@ import (
 	"she11/src/shared/proto"
 )
 
-// Human CLI sessions have a real terminal at the other end. Only headless
-// sessions need synthetic answers. Operator is already forwarded by old relays,
-// so this fix also works through a relay that predates COLORTERM forwarding.
+// A PTY whose display is a real terminal answers device queries itself:
+// the local terminal for "cli" sessions, and xterm.js in the browser for
+// "webui" sessions. Injecting synthetic answers there makes applications see
+// two conflicting replies - xterm.js answers DA, CPR and OSC 10/11 with the
+// real theme colours and cursor position, while the synthetic replies claim
+// #1f1f1f/#f0f0f0, row 1 column 1 and a different feature set. Rich TUIs use
+// those answers for colour detection and layout, which shows up as broken
+// box-drawing lines and clipped emoji. Only headless sessions (no terminal at
+// all) need synthetic answers. Operator is forwarded by old relays too.
 func sessionResponder(o proto.OpenSession) *termResp {
-	if o.Mode == proto.ModePTY && o.Operator == "cli" {
+	if o.Mode == proto.ModePTY && (o.Operator == "cli" || o.Operator == "webui") {
 		return nil
 	}
 	return &termResp{}

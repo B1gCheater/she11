@@ -1,3 +1,14 @@
+/* Bundled terminal font: DejaVu Sans Mono covers box-drawing (U+2500-257F)
+   and block elements (U+2580-259F) with uniform cell metrics. Fonts that
+   lack these glyphs make the browser substitute a font with different
+   advance widths, which is what breaks opencode/Claude Code's vertical
+   rules and clips half-block characters in the WebUI terminal. */
+@font-face {
+  font-family: "she11 Mono";
+  src: url("/fonts/DejaVuSansMono.ttf") format("truetype");
+  font-display: swap;
+}
+
 :root {
   --bg-app: #090c11;
   --bg-sidebar: #0e1219;

@@ -132,6 +132,17 @@
               <div class="field"><label>Default shell</label>
                 <select class="select" id="cfgShell"><option value="default">default (client chooses)</option><option value="pwsh">pwsh</option><option value="fish">fish</option><option value="zsh">zsh</option><option value="bash">bash</option><option value="cmd">cmd</option><option value="sh">sh</option></select></div>
               <div class="field"><label>Operation timeout (s)</label><input class="input mono" type="number" id="cfgTimeout" min="1" max="120"></div>
+              <div class="field"><label>Terminal font</label>
+                <select class="select" id="cfgTermFont" title="Applied to all open terminals; keeps the bundled font as fallback">
+                  <option value="bundled">Bundled (DejaVu Sans Mono)</option>
+                  <option value="jetbrains">JetBrains Mono</option>
+                  <option value="cascadia">Cascadia Code</option>
+                  <option value="consolas">Consolas</option>
+                  <option value="menlo">Menlo / Monaco</option>
+                  <option value="noto">Noto Sans Mono</option>
+                  <option value="dejavu">DejaVu Sans Mono (system)</option>
+                  <option value="system">System monospace</option>
+                </select></div>
             </div>
             <label class="check-line"><input type="checkbox" id="cfgShowOffline"><span>Show offline nodes with an alias in the client list</span></label>
           </div>

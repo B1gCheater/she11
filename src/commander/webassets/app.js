@@ -438,6 +438,76 @@
 
   function termFontPx(pct) { return Math.max(6, Math.round(13 * pct / 100)); }
 
+  // Preset ids are whitelisted by the server (webui_store.go). Every preset
+  // ends in the bundled font so missing system fonts still get complete
+  // box-drawing and block glyphs. The modern width provider below applies
+  // regardless of which font is selected.
+  const TERM_FONTS = {
+    bundled: "'she11 Mono', 'DejaVu Sans Mono', monospace",
+    jetbrains: "'JetBrains Mono', 'she11 Mono', monospace",
+    cascadia: "'Cascadia Code', 'Cascadia Mono', 'she11 Mono', monospace",
+    consolas: "Consolas, 'she11 Mono', monospace",
+    menlo: "Menlo, Monaco, 'she11 Mono', monospace",
+    noto: "'Noto Sans Mono', 'she11 Mono', monospace",
+    dejavu: "'DejaVu Sans Mono', 'she11 Mono', monospace",
+    system: "ui-monospace, SFMono-Regular, Menlo, Consolas, 'she11 Mono', monospace",
+  };
+  function termFontFamily(id) { return TERM_FONTS[id] || TERM_FONTS.bundled; }
+  async function applyTerminalFont(id) {
+    const family = termFontFamily(id);
+    for (const sess of termSessions.values()) {
+      sess.term.options.fontFamily = family;
+    }
+    // Measure after the font is actually available, otherwise FitAddon sees
+    // a fallback font and computes the wrong number of columns.
+    try { await document.fonts.ready; } catch (_) {}
+    for (const sess of termSessions.values()) sendResize(sess);
+  }
+
+  // xterm.js ships UnicodeV6 as its only width table. It counts emoji in
+  // U+10000..U+1FFFF as 1 cell, while modern Go TUIs (opencode, Claude Code)
+  // count them as 2. Every emoji then shifts the following columns by one,
+  // which makes box-drawing borders zigzag and clips emoji to half a cell.
+  // Register a provider that keeps the default table for everything else but
+  // gives emoji the modern double-cell width.
+  function installModernUnicodeWidths(term) {
+    const api = term.unicode || (term._core && term._core.unicodeService);
+    const base = api && (api._activeProvider ||
+      (api._core && api._core.unicodeService && api._core.unicodeService._activeProvider));
+    if (!api || !base) return;
+    // Regional indicators stay single-cell: a flag is two of them.
+    const isEmoji = (cp) => cp >= 0x1F300 && cp <= 0x1FAFF &&
+      !(cp >= 0x1F1E6 && cp <= 0x1F1FF);
+    const isDingbat = (cp) => cp >= 0x2600 && cp <= 0x2BFF;
+    // Dingbats that are emoji by default (no VS16 needed), e.g. ✅ U+2705.
+    // UnicodeV6 counts them as 1; modern TUIs count them as 2.
+    const isEmojiDefault = (cp) =>
+      cp === 0x2614 || cp === 0x2615 || cp === 0x267F || cp === 0x2693 ||
+      cp === 0x26A1 || cp === 0x26BD || cp === 0x26BE || cp === 0x26C4 ||
+      cp === 0x26C5 || cp === 0x26CE || cp === 0x26D4 || cp === 0x26EA ||
+      cp === 0x26F2 || cp === 0x26F3 || cp === 0x26F5 || cp === 0x26FA ||
+      cp === 0x26FD || cp === 0x2705 || cp === 0x2728 || cp === 0x274C ||
+      cp === 0x274E || cp === 0x2757 || cp === 0x27B0 || cp === 0x27BF ||
+      cp === 0x2B1B || cp === 0x2B1C || cp === 0x2B50 || cp === 0x2B55 ||
+      (cp >= 0x2648 && cp <= 0x2653) ||
+      (cp >= 0x26AA && cp <= 0x26AB) ||
+      (cp >= 0x270A && cp <= 0x270B) ||
+      (cp >= 0x2753 && cp <= 0x2755) ||
+      (cp >= 0x2795 && cp <= 0x2797);
+    const double = (cp, next) => isEmoji(cp) || isEmojiDefault(cp) ||
+      (isDingbat(cp) && next === 0xFE0F);
+    const provider = {
+      version: 'she11-modern',
+      wcwidth(cp) { return double(cp, -1) ? 2 : base.wcwidth(cp); },
+      charProperties(cp, next) {
+        if (double(cp, next)) return 2 << 1; // width 2
+        return base.charProperties(cp, next);
+      },
+    };
+    api.register(provider);
+    api.activeVersion = provider.version;
+  }
+
   function createTermSession(c) {
     if (!c) return null;
     const key = `t${++termSeq}`;
@@ -448,11 +518,18 @@
     if (!T) { toast('xterm.js failed to load', 'err'); return null; }
     const inheritPct = (termSessions.get(activeTermKey) || {}).fontPct || 100;
     const term = new T({
-      fontFamily: 'JetBrains Mono, Cascadia Code, Consolas, monospace', fontSize: termFontPx(inheritPct),
+      // Use the bundled font first: it has complete box-drawing and block
+      // glyphs at one fixed cell width. Local fonts with missing glyphs make
+      // the browser substitute a different face mid-row, which visually
+      // twists opencode/Claude Code's vertical rules and clips half blocks.
+      fontFamily: termFontFamily((state.webui && state.webui.terminal_font) || 'bundled') +
+        ", 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji'",
+      fontSize: termFontPx(inheritPct),
       cursorBlink: true, scrollback: 8000, allowProposedApi: true,
       theme: { background: '#06080c', foreground: '#d8e1eb', cursor: '#38bdf8', selectionBackground: 'rgba(56,189,248,.30)' },
     });
     term.open(el);
+    installModernUnicodeWidths(term);
     const FA = window.FitAddon && (window.FitAddon.FitAddon || window.FitAddon);
     const fit = FA ? new FA() : null;
     if (fit) term.loadAddon(fit);
@@ -1375,11 +1452,12 @@
     $('#cfgIdleTimeout').value = t.idle_timeout || 300;
     $('#cfgWebPort').value = w.port || 18080;
     $('#cfgTheme').value = w.theme || 'dark';
+    $('#cfgTermFont').value = TERM_FONTS[w.terminal_font] ? w.terminal_font : 'bundled';
   }
   $('#refreshSettingsBtn').onclick = () => loadState().then(renderSettings);
   $('#saveSettingsBtn').onclick = async () => {
     const body = {
-      webui: { port: parseInt($('#cfgWebPort').value, 10), theme: $('#cfgTheme').value, show_offline_remembered: $('#cfgShowOffline').checked },
+      webui: { port: parseInt($('#cfgWebPort').value, 10), theme: $('#cfgTheme').value, show_offline_remembered: $('#cfgShowOffline').checked, terminal_font: $('#cfgTermFont').value },
       general: { shell_type: $('#cfgShell').value, transport: $('#cfgTransport').value, ip_protocol: $('#cfgIPProto').value, timeout: parseInt($('#cfgTimeout').value, 10) },
       transfer: { compress: $('#cfgCompress').value, zstd_level: $('#cfgZstdLevel').value, rate: parseInt($('#cfgRate').value, 10) || 0, max_size: state.transfer.max_size || 0, idle_timeout: parseInt($('#cfgIdleTimeout').value, 10) || 300, overwrite: !!state.transfer.overwrite },
     };
@@ -1387,6 +1465,7 @@
       const r = await put('/api/settings', body);
       toast(r.message || 'Saved', 'ok');
       await loadState(); renderSettings();
+      await applyTerminalFont($('#cfgTermFont').value);
     } catch (e) { toast(e.message, 'err'); }
   };
   $('#themeBtn').onclick = () => {
@@ -1401,6 +1480,7 @@
     const m = location.pathname.match(/^\/client\/([^/]+)/);
     try {
       await loadState();
+      await applyTerminalFont((state.webui && state.webui.terminal_font) || 'bundled');
       await loadClients();
       $('#probeAllServersBtn').click();
       if (m) {

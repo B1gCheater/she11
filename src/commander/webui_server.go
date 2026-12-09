@@ -149,6 +149,9 @@ func (w *WebUI) routes(mux *http.ServeMux) {
 		mux.HandleFunc("GET /vendor/", func(rw http.ResponseWriter, r *http.Request) {
 			http.StripPrefix("/vendor/", http.FileServer(http.FS(mustSub(static, "vendor")))).ServeHTTP(rw, r)
 		})
+		mux.HandleFunc("GET /fonts/", func(rw http.ResponseWriter, r *http.Request) {
+			http.StripPrefix("/fonts/", http.FileServer(http.FS(mustSub(static, "fonts")))).ServeHTTP(rw, r)
+		})
 		mux.HandleFunc("GET /app.css", func(rw http.ResponseWriter, r *http.Request) {
 			rw.Header().Set("Cache-Control", "no-store")
 			fileServer.ServeHTTP(rw, r)

@@ -14,6 +14,7 @@ func TestTerminalResponseOwnership(t *testing.T) {
 		wantAnswers          int
 	}{
 		{"human terminal", proto.ModePTY, "cli", 0},
+		{"webui terminal", proto.ModePTY, "webui", 0},
 		{"MCP terminal", proto.ModePTY, "mcp", 4},
 		{"legacy terminal", proto.ModePTY, "", 4},
 		{"legacy exec", proto.ModeExec, "cli", 4},
