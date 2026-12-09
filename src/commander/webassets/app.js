@@ -398,7 +398,6 @@
       ['Sessions', (c.active_sessions || 0) + ' / ' + (c.max_shell || '∞')], ['Last seen', c.last_seen || '-'],
     ];
     $('#drawerMetaKV').innerHTML = kv.map(([k, v]) => `<span class="k">${esc(k)}</span><span class="v">${esc(v)}</span>`).join('');
-    $('#drawerCaps').innerHTML = (c.caps || []).map((x) => `<span class="tag ok">${esc(x)}</span>`).join('') || '<span class="tag">None</span>';
   }
   $('#toggleFocusDrawerBtn').onclick = () => $('#focusDrawer').classList.toggle('hidden');
 
@@ -1113,6 +1112,14 @@
     job.status = status;
     if (job.timer) { clearInterval(job.timer); job.timer = null; }
     dlMeta(job);
+    // A finished download should not leave a permanent dock entry: dismiss it
+    // after three seconds. Clicking X still removes it immediately.
+    if (job.dismissTimer) clearTimeout(job.dismissTimer);
+    job.dismissTimer = setTimeout(() => {
+      if (dlJobs.get(job.id) !== job) return;
+      dlJobs.delete(job.id);
+      job.item.remove();
+    }, 3000);
   }
   async function dlPoll(job) {
     if (!dlJobs.has(job.id) || job.status !== 'running') return;
@@ -1141,7 +1148,7 @@
       <div class="dl-bar"><span class="dl-fill indeterminate"></span></div>
       <div class="dl-meta"><span class="dl-status">Preparing...</span><span class="dl-bytes"></span></div>`;
     $('#dlDock').appendChild(item);
-    const job = { id, path, item, status: 'running', done: 0, total: 0, timer: null, started: Date.now() };
+    const job = { id, path, item, status: 'running', done: 0, total: 0, timer: null, dismissTimer: null, started: Date.now() };
     dlJobs.set(id, job);
     item.querySelector('.dl-x').onclick = async () => {
       if (job.status === 'running') {
@@ -1152,6 +1159,7 @@
         return;
       }
       if (job.timer) clearInterval(job.timer);
+      if (job.dismissTimer) clearTimeout(job.dismissTimer);
       dlJobs.delete(id);
       item.remove();
     };
@@ -1237,9 +1245,10 @@
   function openFileMenu(ev, path, kind) {
     ev.stopPropagation();
     const menu = $('#fileCtxMenu');
+    // Delete sits last on purpose: it is the only destructive entry.
     const items = kind === 'dir'
-      ? [['download', 'Download', ''], ['delete', 'Delete', 'danger'], ['move', 'Cut', ''], ['copy', 'Copy', ''], ['rename', 'Rename', '']]
-      : [['download', 'Download', ''], ['delete', 'Delete', 'danger'], ['move', 'Cut', ''], ['copy', 'Copy', ''], ['edit', 'Edit', ''], ['rename', 'Rename', '']];
+      ? [['download', 'Download', ''], ['move', 'Cut', ''], ['copy', 'Copy', ''], ['rename', 'Rename', ''], ['delete', 'Delete', 'danger']]
+      : [['download', 'Download', ''], ['move', 'Cut', ''], ['copy', 'Copy', ''], ['edit', 'Edit', ''], ['rename', 'Rename', ''], ['delete', 'Delete', 'danger']];
     menu.innerHTML = items.map(([act, label, cls]) =>
       `<button class="ctx-item ${cls}" data-act="${act}" data-path="${esc(path)}" data-kind="${esc(kind)}">${label}</button>`
     ).join('');

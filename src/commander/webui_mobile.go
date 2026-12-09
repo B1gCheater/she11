@@ -58,8 +58,6 @@ const desktopOnlyHTML = `<!DOCTYPE html>
     <div class="logo">&gt;_</div>
     <h1>she11 WebUI requires a desktop browser</h1>
     <p>This console is built for terminals, a multi-column file manager and a code editor. A phone screen cannot fit it, so the interface is not rendered here.</p>
-    <p>Open it from a computer over an SSH tunnel, for example:</p>
-    <code>ssh -N -L 127.0.0.1:1337:127.0.0.1:1337 root@your-host</code>
     <div class="foot">
       <a href="/?desktop=1">Wrong detection? Open anyway (layout will break)</a>
     </div>

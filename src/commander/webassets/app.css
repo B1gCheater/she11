@@ -191,7 +191,6 @@ table.tbl tr:hover td { background: var(--bg-hover); }
 .kv { display: grid; grid-template-columns: 82px 1fr; gap: 6px 8px; font-size: 12px; }
 .kv .k { color: var(--text-3); }
 .kv .v { font-family: var(--mono); word-break: break-all; }
-.caps { display: flex; flex-wrap: wrap; gap: 5px; }
 .settings-layout { display: grid; grid-template-columns: minmax(0, 880px); gap: 16px; align-items: start; }
 .settings-col { display: flex; flex-direction: column; gap: 14px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
