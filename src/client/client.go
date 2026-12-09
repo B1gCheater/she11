@@ -119,6 +119,11 @@ func New(cfg gen.ConfigData) (*Client, error) {
 	if u, err := user.Current(); err == nil {
 		c.user = u.Username
 	}
+	if c.user == "" {
+		// Android apps have no passwd entry, so user.Current fails there. The
+		// app wrapper sets USER (and LOGNAME) from the process uid instead.
+		c.user = os.Getenv("USER")
+	}
 	c.resv = &dnsx.Resolver{
 		Plain:       cfg.DNS,
 		DoH:         cfg.DoH,
