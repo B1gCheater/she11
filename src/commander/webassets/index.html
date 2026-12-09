@@ -133,15 +133,9 @@
                 <select class="select" id="cfgShell"><option value="default">default (client chooses)</option><option value="pwsh">pwsh</option><option value="fish">fish</option><option value="zsh">zsh</option><option value="bash">bash</option><option value="cmd">cmd</option><option value="sh">sh</option></select></div>
               <div class="field"><label>Operation timeout (s)</label><input class="input mono" type="number" id="cfgTimeout" min="1" max="120"></div>
               <div class="field"><label>Terminal font</label>
-                <select class="select" id="cfgTermFont" title="Applied to all open terminals; falls back to the bundled font when a local font is missing">
-                  <option value="bundled">DejaVu Sans Mono (bundled)</option>
+                <select class="select" id="cfgTermFont" title="Applied to all open terminals; both fonts ship with the WebUI">
                   <option value="jetbrains">JetBrains Mono (bundled)</option>
-                  <option value="cascadia">Cascadia Code (local font)</option>
-                  <option value="consolas">Consolas (local font)</option>
-                  <option value="menlo">Menlo / Monaco (local font)</option>
-                  <option value="noto">Noto Sans Mono (local font)</option>
-                  <option value="dejavu">DejaVu Sans Mono (local font)</option>
-                  <option value="system">System monospace</option>
+                  <option value="fira">Fira Code (bundled)</option>
                 </select></div>
             </div>
             <div class="font-preview">

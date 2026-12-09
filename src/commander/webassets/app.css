@@ -1,20 +1,26 @@
-/* Bundled terminal font: DejaVu Sans Mono covers box-drawing (U+2500-257F)
-   and block elements (U+2580-259F) with uniform cell metrics. Fonts that
-   lack these glyphs make the browser substitute a font with different
-   advance widths, which is what breaks opencode/Claude Code's vertical
-   rules and clips half-block characters in the WebUI terminal. */
-@font-face {
-  font-family: "she11 Mono";
-  src: url("/fonts/DejaVuSansMono.ttf") format("truetype");
-  font-display: swap;
-}
-
-/* Bundled alternative face so the font preset works even when the host has
-   no mono fonts installed. Full glyph coverage (box drawing included). */
+/* Bundled terminal faces. Both cover box-drawing (U+2500-257F) and block
+   elements (U+2580-259F) with uniform cell metrics, so the WebUI never
+   depends on fonts installed on the host. A fallback face with different
+   advance widths is what twists opencode/Claude Code's vertical rules and
+   clips half-block characters in the terminal. */
 @font-face {
   font-family: "she11 JetBrains";
   src: url("/fonts/JetBrainsMono-Regular.ttf") format("truetype");
   font-display: swap;
+}
+
+@font-face {
+  font-family: "she11 Fira Code";
+  src: url("/fonts/FiraCode-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+
+/* A terminal must show the characters it was given: programming ligatures
+   turn -> and != into single glyphs and confuse cursor/selection painting,
+   which is drawn per cell. */
+.xterm, .xterm-rows, .font-preview-line {
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
 }
 
 :root {

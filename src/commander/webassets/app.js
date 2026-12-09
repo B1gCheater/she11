@@ -438,45 +438,17 @@
 
   function termFontPx(pct) { return Math.max(6, Math.round(13 * pct / 100)); }
 
-  // Preset ids are whitelisted by the server (webui_store.go). Every stack
-  // ends in the bundled font so missing system fonts still get complete
-  // box-drawing and block glyphs. Only the two bundled entries are guaranteed
-  // to exist; the rest name fonts installed on the user's machine, so the
-  // settings panel reports whether they were actually resolved. Without that,
-  // a missing font silently falls back and the selector looks broken.
+  // Preset ids are whitelisted by the server (webui_store.go). Both faces
+  // ship inside the WebUI binary and cover box-drawing, block elements and
+  // arrows, so a terminal never depends on fonts installed on the host.
+  // "jetbrains" is the default when no valid value is stored.
   const TERM_FONTS = {
-    bundled: { stack: "'she11 Mono', 'DejaVu Sans Mono', monospace", bundled: true, label: 'bundled DejaVu Sans Mono' },
-    jetbrains: { stack: "'she11 JetBrains', 'she11 Mono', monospace", bundled: true, label: 'bundled JetBrains Mono' },
-    cascadia: { stack: "'Cascadia Code', 'Cascadia Mono', 'she11 Mono', monospace", probe: 'Cascadia Code' },
-    consolas: { stack: "Consolas, 'she11 Mono', monospace", probe: 'Consolas' },
-    menlo: { stack: "Menlo, Monaco, 'she11 Mono', monospace", probe: 'Menlo' },
-    noto: { stack: "'Noto Sans Mono', 'she11 Mono', monospace", probe: 'Noto Sans Mono' },
-    dejavu: { stack: "'DejaVu Sans Mono', 'she11 Mono', monospace", probe: 'DejaVu Sans Mono' },
-    system: { stack: "ui-monospace, SFMono-Regular, Menlo, Consolas, 'she11 Mono', monospace", system: true },
+    jetbrains: { stack: "'she11 JetBrains', monospace", label: 'JetBrains Mono' },
+    fira: { stack: "'she11 Fira Code', monospace", label: 'Fira Code' },
   };
   const EMOJI_FALLBACK = ", 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji'";
-  function termFontDef(id) { return TERM_FONTS[id] || TERM_FONTS.bundled; }
+  function termFontDef(id) { return TERM_FONTS[id] || TERM_FONTS.jetbrains; }
   function termFontFamily(id) { return termFontDef(id).stack; }
-
-  // Canvas probe: measuring the same string with and without the candidate
-  // family tells us whether the browser really resolved it. Cached because
-  // the settings view re-renders on every state load.
-  const fontProbeCache = new Map();
-  function fontInstalled(name) {
-    if (!name) return true;
-    if (fontProbeCache.has(name)) return fontProbeCache.get(name);
-    let ok = true;
-    try {
-      const ctx = document.createElement('canvas').getContext('2d');
-      const probe = 'mmmmmmmmmmlliWWQ@#%&';
-      ctx.font = '72px monospace';
-      const base = ctx.measureText(probe).width;
-      ctx.font = '72px "' + name + '", monospace';
-      ok = Math.abs(ctx.measureText(probe).width - base) > 0.01;
-    } catch (_) {}
-    fontProbeCache.set(name, ok);
-    return ok;
-  }
 
   async function applyTerminalFont(id) {
     const family = termFontFamily(id) + EMOJI_FALLBACK;
@@ -502,19 +474,8 @@
     if (!line || !note) return;
     const def = termFontDef(id);
     line.style.fontFamily = termFontFamily(id);
-    if (def.bundled) {
-      note.textContent = def.label + ' is bundled with the WebUI and works on every device.';
-      note.className = 'font-preview-note';
-    } else if (def.system) {
-      note.textContent = 'Uses the operating system monospace family.';
-      note.className = 'font-preview-note';
-    } else if (!fontInstalled(def.probe)) {
-      note.textContent = def.probe + ' is not installed on this device, so the bundled font is shown instead.';
-      note.className = 'font-preview-note warn';
-    } else {
-      note.textContent = 'Using the ' + def.probe + ' installed on this device.';
-      note.className = 'font-preview-note';
-    }
+    note.textContent = def.label + ' ships with the WebUI; no system font is used.';
+    note.className = 'font-preview-note';
   }
 
   // xterm.js ships UnicodeV6 as its only width table. It counts emoji in
@@ -575,7 +536,7 @@
       // glyphs at one fixed cell width. Local fonts with missing glyphs make
       // the browser substitute a different face mid-row, which visually
       // twists opencode/Claude Code's vertical rules and clips half blocks.
-      fontFamily: termFontFamily((state.webui && state.webui.terminal_font) || 'bundled') + EMOJI_FALLBACK,
+      fontFamily: termFontFamily((state.webui && state.webui.terminal_font) || 'jetbrains') + EMOJI_FALLBACK,
       fontSize: termFontPx(inheritPct),
       cursorBlink: true, scrollback: 8000, allowProposedApi: true,
       theme: { background: '#06080c', foreground: '#d8e1eb', cursor: '#38bdf8', selectionBackground: 'rgba(56,189,248,.30)' },
@@ -590,7 +551,7 @@
     termSessions.set(key, sess);
     // Re-measure once the webfont lands; a fresh page may open the terminal
     // before the face has been downloaded.
-    const fontID = (state.webui && state.webui.terminal_font) || 'bundled';
+    const fontID = (state.webui && state.webui.terminal_font) || 'jetbrains';
     if (document.fonts && document.fonts.load) {
       document.fonts.load(termFontPx(inheritPct) + 'px ' + termFontFamily(fontID)).then(() => {
         if (sess.disposed) return;
@@ -1514,7 +1475,7 @@
     $('#cfgIdleTimeout').value = t.idle_timeout || 300;
     $('#cfgWebPort').value = w.port || 18080;
     $('#cfgTheme').value = w.theme || 'dark';
-    $('#cfgTermFont').value = TERM_FONTS[w.terminal_font] ? w.terminal_font : 'bundled';
+    $('#cfgTermFont').value = TERM_FONTS[w.terminal_font] ? w.terminal_font : 'jetbrains';
     renderFontPreview($('#cfgTermFont').value);
   }
   $('#cfgTermFont').onchange = () => renderFontPreview($('#cfgTermFont').value);
@@ -1544,7 +1505,7 @@
     const m = location.pathname.match(/^\/client\/([^/]+)/);
     try {
       await loadState();
-      await applyTerminalFont((state.webui && state.webui.terminal_font) || 'bundled');
+      await applyTerminalFont((state.webui && state.webui.terminal_font) || 'jetbrains');
       await loadClients();
       $('#probeAllServersBtn').click();
       if (m) {

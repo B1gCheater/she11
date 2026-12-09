@@ -43,15 +43,36 @@ type WebUIConfig struct {
 	Theme                 string `json:"theme"`
 	ShowOfflineRemembered bool   `json:"show_offline_remembered"`
 	// TerminalFont is a preset id from the WebUI font list, never a raw CSS
-	// font-family string. "bundled" (or empty) uses the embedded font.
+	// font-family string. Both presets are embedded faces; "jetbrains" (or
+	// empty) is the default.
 	TerminalFont string `json:"terminal_font,omitempty"`
 }
 
 // terminalFontPresets mirrors the ids in webassets/app.js. Keeping the
 // whitelist here prevents arbitrary CSS from being persisted through the API.
 var terminalFontPresets = map[string]bool{
-	"bundled": true, "jetbrains": true, "cascadia": true, "consolas": true,
+	"jetbrains": true, "fira": true,
+}
+
+// legacyTerminalFonts are ids accepted from older WebUI builds (or from a
+// cached app.js). They are folded into the default preset so an upgrade does
+// not fail the first save after the font list shrank.
+var legacyTerminalFonts = map[string]bool{
+	"bundled": true, "cascadia": true, "consolas": true,
 	"menlo": true, "noto": true, "dejavu": true, "system": true,
+}
+
+// normalizeTerminalFont maps a stored or submitted id to a current preset.
+// ok is false only for values that were never part of the font list, so the
+// settings API still rejects arbitrary strings.
+func normalizeTerminalFont(id string) (font string, ok bool) {
+	if id == "" || id == "jetbrains" || legacyTerminalFonts[id] {
+		return "jetbrains", true
+	}
+	if terminalFontPresets[id] {
+		return id, true
+	}
+	return "", false
 }
 
 type WebUIGeneral struct {
@@ -108,6 +129,7 @@ func defaultWebUIData() WebUIData {
 		Version: 1,
 		WebUI: WebUIConfig{
 			Port: 18080, Theme: "dark", ShowOfflineRemembered: true,
+			TerminalFont: "jetbrains",
 		},
 		General: WebUIGeneral{
 			ShellType: "default", Transport: "auto", IPProtocol: "auto", Timeout: 10,
@@ -163,6 +185,11 @@ func normalizeWebUIData(d WebUIData) WebUIData {
 	}
 	if d.WebUI.Theme == "" {
 		d.WebUI.Theme = def.WebUI.Theme
+	}
+	if font, ok := normalizeTerminalFont(d.WebUI.TerminalFont); ok {
+		d.WebUI.TerminalFont = font
+	} else {
+		d.WebUI.TerminalFont = def.WebUI.TerminalFont
 	}
 	if d.General.ShellType == "" {
 		d.General.ShellType = def.General.ShellType
@@ -457,10 +484,11 @@ func (s *WebUIStore) UpdateSettings(cfg WebUIConfig, general WebUIGeneral, trans
 			d.WebUI.Theme = cfg.Theme
 		}
 		if cfg.TerminalFont != "" {
-			if !terminalFontPresets[cfg.TerminalFont] {
+			font, ok := normalizeTerminalFont(cfg.TerminalFont)
+			if !ok {
 				return fmt.Errorf("webui.terminal_font: unknown preset %q", cfg.TerminalFont)
 			}
-			d.WebUI.TerminalFont = cfg.TerminalFont
+			d.WebUI.TerminalFont = font
 		}
 		d.WebUI.ShowOfflineRemembered = cfg.ShowOfflineRemembered
 		if general.ShellType != "" {

@@ -131,9 +131,25 @@ func TestWebUIStoreTerminalFontPreset(t *testing.T) {
 	if got := s.Snapshot().WebUI.TerminalFont; got != "jetbrains" {
 		t.Fatalf("terminal font lost: %q", got)
 	}
+	if err := s.UpdateSettings(WebUIConfig{TerminalFont: "fira"}, WebUIGeneral{}, WebUITransfer{}, WebUIEditor{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Snapshot().WebUI.TerminalFont; got != "fira" {
+		t.Fatalf("fira preset lost: %q", got)
+	}
+	// Ids from older font lists fold into the current default.
+	if err := s.UpdateSettings(WebUIConfig{TerminalFont: "cascadia"}, WebUIGeneral{}, WebUITransfer{}, WebUIEditor{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Snapshot().WebUI.TerminalFont; got != "jetbrains" {
+		t.Fatalf("legacy preset not migrated: %q", got)
+	}
 	// Arbitrary CSS must never be persisted through the settings API.
 	if err := s.UpdateSettings(WebUIConfig{TerminalFont: "mono'; color:red"}, WebUIGeneral{}, WebUITransfer{}, WebUIEditor{}); err == nil {
 		t.Fatal("invalid terminal font preset was accepted")
+	}
+	if got := normalizeWebUIData(WebUIData{WebUI: WebUIConfig{TerminalFont: "menlo"}}).WebUI.TerminalFont; got != "jetbrains" {
+		t.Fatalf("stored legacy preset not normalized: %q", got)
 	}
 }
 
