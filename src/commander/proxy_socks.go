@@ -182,7 +182,9 @@ func (s *proxyServer) handleSocksUDP(ctx context.Context, tcp *net.TCPConn) {
 	defer stm.Close()
 
 	localIP := tcp.LocalAddr().(*net.TCPAddr).IP
-	if localIP == nil {
+	if localIP == nil || localIP.IsUnspecified() {
+		// Accepted TCP sockets normally carry the concrete interface IP,
+		// but never advertise 0.0.0.0/:: in a SOCKS5 UDP reply.
 		localIP = net.IPv4(127, 0, 0, 1)
 	}
 	udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: localIP, Port: 0})
@@ -218,23 +220,25 @@ func (s *proxyServer) handleSocksUDP(ctx context.Context, tcp *net.TCPConn) {
 
 	var writeMu sync.Mutex
 	var addrMu sync.Mutex
-	var clientAddr *net.UDPAddr
+	// Responses are routed back to the UDP source that sent the matching
+	// target, not to whichever source sent the most recent datagram.
+	sources := map[string]*net.UDPAddr{}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		defer cancel()
-		s.udpToStream(assocCtx, udp, stm, &writeMu, &addrMu, &clientAddr)
+		s.udpToStream(assocCtx, udp, stm, &writeMu, &addrMu, sources)
 	}()
 	go func() {
 		defer wg.Done()
 		defer cancel()
-		s.streamToUDP(assocCtx, stm, udp, &addrMu, &clientAddr)
+		s.streamToUDP(assocCtx, stm, udp, &addrMu, sources)
 	}()
 	wg.Wait()
 }
 
-func (s *proxyServer) udpToStream(ctx context.Context, udp *net.UDPConn, stm transport.Stream, writeMu *sync.Mutex, addrMu *sync.Mutex, clientAddr **net.UDPAddr) {
+func (s *proxyServer) udpToStream(ctx context.Context, udp *net.UDPConn, stm transport.Stream, writeMu *sync.Mutex, addrMu *sync.Mutex, sources map[string]*net.UDPAddr) {
 	buf := make([]byte, 65535+512)
 	for {
 		n, addr, err := udp.ReadFromUDP(buf)
@@ -242,11 +246,12 @@ func (s *proxyServer) udpToStream(ctx context.Context, udp *net.UDPConn, stm tra
 			return
 		}
 		data := buf[:n]
-		if _, err := socks5.ParseUDP(data); err != nil {
+		h, err := socks5.ParseUDP(data)
+		if err != nil {
 			continue
 		}
 		addrMu.Lock()
-		*clientAddr = addr
+		sources[h.Target()] = addr
 		addrMu.Unlock()
 		writeMu.Lock()
 		werr := proxyproto.WriteFrame(stm, data)
@@ -262,17 +267,18 @@ func (s *proxyServer) udpToStream(ctx context.Context, udp *net.UDPConn, stm tra
 	}
 }
 
-func (s *proxyServer) streamToUDP(ctx context.Context, stm transport.Stream, udp *net.UDPConn, addrMu *sync.Mutex, clientAddr **net.UDPAddr) {
+func (s *proxyServer) streamToUDP(ctx context.Context, stm transport.Stream, udp *net.UDPConn, addrMu *sync.Mutex, sources map[string]*net.UDPAddr) {
 	for {
 		b, err := proxyproto.ReadFrame(stm)
 		if err != nil {
 			return
 		}
-		if _, err := socks5.ParseUDP(b); err != nil {
+		h, err := socks5.ParseUDP(b)
+		if err != nil {
 			continue
 		}
 		addrMu.Lock()
-		addr := *clientAddr
+		addr := sources[h.Target()]
 		addrMu.Unlock()
 		if addr == nil {
 			continue

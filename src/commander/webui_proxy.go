@@ -12,7 +12,8 @@ import (
 // port forwards have independent runtimes so each has its own Start/Stop.
 type webUIProxies struct {
 	w        *WebUI
-	mu       sync.Mutex
+	opMu     sync.Mutex // serializes start/stop network work; never held by Status
+	mu       sync.Mutex // guards the maps and closed
 	socks    map[string]*ProxyRunner
 	forwards map[string]*ProxyRunner
 	closed   bool
@@ -35,12 +36,9 @@ func stoppedProxyStatus(clientID, kind string, cfg WebUIProxy) ProxyStatus {
 
 // Start (re)starts one listener kind for a client: "socks" or "forward".
 func (p *webUIProxies) Start(clientID, kind string) (ProxyStatus, error) {
+	p.opMu.Lock()
+	defer p.opMu.Unlock()
 	cfg := p.w.store.Proxy(clientID)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.closed {
-		return stoppedProxyStatus(clientID, kind, cfg), fmt.Errorf("webui is shutting down")
-	}
 	opts := ProxyOptions{MaxConns: 128, ProtoKind: p.w.transportKind()}
 	switch kind {
 	case "socks":
@@ -48,53 +46,66 @@ func (p *webUIProxies) Start(clientID, kind string) (ProxyStatus, error) {
 			return stoppedProxyStatus(clientID, kind, cfg), fmt.Errorf("SOCKS5 listen address is required")
 		}
 		opts.Listen = cfg.Socks
-		if old := p.socks[clientID]; old != nil {
-			old.Stop()
-			delete(p.socks, clientID)
-		}
 	case "forward":
 		if len(cfg.Maps) == 0 {
 			return stoppedProxyStatus(clientID, kind, cfg), fmt.Errorf("add at least one forward")
 		}
 		opts.Maps = cfg.Maps
-		if old := p.forwards[clientID]; old != nil {
-			old.Stop()
-			delete(p.forwards, clientID)
-		}
 	default:
 		return stoppedProxyStatus(clientID, kind, cfg), fmt.Errorf("unknown proxy kind %q", kind)
+	}
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return stoppedProxyStatus(clientID, kind, cfg), fmt.Errorf("webui is shutting down")
+	}
+	var old *ProxyRunner
+	if kind == "socks" {
+		old = p.socks[clientID]
+		delete(p.socks, clientID)
+	} else {
+		old = p.forwards[clientID]
+		delete(p.forwards, clientID)
+	}
+	p.mu.Unlock()
+	if old != nil {
+		old.Stop()
 	}
 	c := p.w.commanderForCall()
 	r, err := c.StartProxy(context.Background(), p.w.store.EnabledServers(), clientID, opts)
 	if err != nil {
 		return stoppedProxyStatus(clientID, kind, cfg), err
 	}
+	p.mu.Lock()
 	if kind == "socks" {
 		p.socks[clientID] = r
 	} else {
 		p.forwards[clientID] = r
 	}
+	p.mu.Unlock()
 	return r.Status(), nil
 }
 
 // Stop stops one listener kind. The persisted config remains.
 func (p *webUIProxies) Stop(clientID, kind string) (ProxyStatus, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	switch kind {
-	case "socks":
-		if r := p.socks[clientID]; r != nil {
-			r.Stop()
-			delete(p.socks, clientID)
-		}
-	case "forward":
-		if r := p.forwards[clientID]; r != nil {
-			r.Stop()
-			delete(p.forwards, clientID)
-		}
-	default:
+	if kind != "socks" && kind != "forward" {
 		return stoppedProxyStatus(clientID, kind, p.w.store.Proxy(clientID)), fmt.Errorf("unknown proxy kind %q", kind)
 	}
+	p.opMu.Lock()
+	p.mu.Lock()
+	var r *ProxyRunner
+	if kind == "socks" {
+		r = p.socks[clientID]
+		delete(p.socks, clientID)
+	} else {
+		r = p.forwards[clientID]
+		delete(p.forwards, clientID)
+	}
+	p.mu.Unlock()
+	if r != nil {
+		r.Stop()
+	}
+	p.opMu.Unlock()
 	return stoppedProxyStatus(clientID, kind, p.w.store.Proxy(clientID)), nil
 }
 
@@ -123,12 +134,13 @@ func (p *webUIProxies) Status(clientID string) (ProxyStatus, ProxyStatus) {
 
 func (p *webUIProxies) kindRunning(clientID, kind string) bool {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	var r *ProxyRunner
 	if kind == "socks" {
-		r := p.socks[clientID]
-		return r != nil && r.Status().Running
+		r = p.socks[clientID]
+	} else {
+		r = p.forwards[clientID]
 	}
-	r := p.forwards[clientID]
+	p.mu.Unlock()
 	return r != nil && r.Status().Running
 }
 
@@ -158,6 +170,8 @@ func (p *webUIProxies) AutoStart() {
 }
 
 func (p *webUIProxies) Close() {
+	p.opMu.Lock()
+	defer p.opMu.Unlock()
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -272,6 +286,31 @@ func (w *WebUI) handleProxyStart(rw http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeAPIError(rw, http.StatusBadRequest, err)
 		return
+	}
+	// The Start buttons send only their own field, so an unfinished row in
+	// the other listener kind cannot block this one.
+	var req struct {
+		Socks *string     `json:"socks"`
+		Maps  *[]ProxyMap `json:"maps"`
+	}
+	if r.ContentLength != 0 {
+		if err := decodeJSON(r, &req); err != nil {
+			writeAPIError(rw, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if req.Socks != nil || req.Maps != nil {
+		cfg := w.store.Proxy(clientID)
+		if req.Socks != nil {
+			cfg.Socks = *req.Socks
+		}
+		if req.Maps != nil {
+			cfg.Maps = *req.Maps
+		}
+		if err := w.store.SetProxy(clientID, cfg); err != nil {
+			writeAPIError(rw, http.StatusBadRequest, err)
+			return
+		}
 	}
 	st, err := w.proxies.Start(clientID, kind)
 	if err != nil {

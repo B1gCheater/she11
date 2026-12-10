@@ -439,17 +439,21 @@
   }
   async function loadProxy(fill) {
     if (!focusID) return;
+    const id = focusID;
     try {
-      const r = await api('/api/proxies?client_id=' + encodeURIComponent(focusID));
+      const r = await api('/api/proxies?client_id=' + encodeURIComponent(id));
+      if (id !== focusID) return;
       if (fill) fillProxyForm(r.config || {});
       renderProxyStatuses(r.socks, r.forwards);
     } catch (e) {
-      toast('Cannot load proxy settings: ' + e.message, 'err');
+      if (id === focusID) toast('Cannot load proxy settings: ' + e.message, 'err');
     }
   }
   async function refreshProxyStatus() {
     if (!focusID || focusMode !== 'proxy') return;
-    const r = await api('/api/proxies?client_id=' + encodeURIComponent(focusID));
+    const id = focusID;
+    const r = await api('/api/proxies?client_id=' + encodeURIComponent(id));
+    if (id !== focusID || focusMode !== 'proxy') return;
     renderProxyStatuses(r.socks, r.forwards);
   }
   function fillProxyForm(cfg) {
@@ -521,29 +525,29 @@
   }
   async function saveProxySettings(silent) {
     if (!focusID) return null;
+    const id = focusID;
     const maps = collectProxyMaps();
     if (maps === null) return null;
     const socks = $('#proxySocksListen').value.trim();
     try {
-      const r = await put('/api/proxies/' + encodeURIComponent(focusID), {
+      const r = await put('/api/proxies/' + encodeURIComponent(id), {
         socks, maps, auto_start: $('#proxyAutoStart').checked,
       });
+      if (id !== focusID) return r;
       if (!silent) toast('Proxy settings saved', 'ok');
       if (r.config) fillProxyForm(r.config);
       renderProxyStatuses(r.socks, r.forwards);
       return r;
     } catch (e) {
-      toast('Cannot save proxy: ' + e.message, 'err');
+      if (id === focusID) toast('Cannot save proxy: ' + e.message, 'err');
       return null;
     }
   }
   async function startSocks() {
-    if (!$('#proxySocksListen').value.trim()) { toast('Enter a SOCKS5 listen address', 'err'); return; }
-    const saved = await saveProxySettings(true);
-    if (!saved) return;
-    if (saved.socks && saved.socks.running) { toast('SOCKS5 started', 'ok'); return; }
+    const socks = $('#proxySocksListen').value.trim();
+    if (!socks) { toast('Enter a SOCKS5 listen address', 'err'); return; }
     try {
-      await post('/api/proxies/' + encodeURIComponent(focusID) + '/start?kind=socks');
+      await post('/api/proxies/' + encodeURIComponent(focusID) + '/start?kind=socks', { socks });
       await refreshProxyStatus();
       toast('SOCKS5 started', 'ok');
     } catch (e) {
@@ -565,11 +569,8 @@
     const maps = collectProxyMaps();
     if (maps === null) return;
     if (!maps.length) { toast('Add at least one forward', 'err'); return; }
-    const saved = await saveProxySettings(true);
-    if (!saved) return;
-    if (saved.forwards && saved.forwards.running) { toast('Forwards started', 'ok'); return; }
     try {
-      await post('/api/proxies/' + encodeURIComponent(focusID) + '/start?kind=forward');
+      await post('/api/proxies/' + encodeURIComponent(focusID) + '/start?kind=forward', { maps });
       await refreshProxyStatus();
       toast('Forwards started', 'ok');
     } catch (e) {

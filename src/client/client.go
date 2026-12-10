@@ -152,6 +152,12 @@ func (c *Client) Run() {
 
 // endpoints produces dial candidates for host:port.
 func (c *Client) candidates(hostport string) ([]string, error) {
+	return c.candidatesCtx(context.Background(), hostport)
+}
+
+// candidatesCtx is candidates with a caller context so proxy dials can be
+// cancelled with their session.
+func (c *Client) candidatesCtx(ctx context.Context, hostport string) ([]string, error) {
 	host, port, err := net.SplitHostPort(hostport)
 	if err != nil {
 		return nil, err
@@ -162,7 +168,7 @@ func (c *Client) candidates(hostport string) ([]string, error) {
 		return []string{net.JoinHostPort(ip.String(), port)}, nil
 	}
 	// Domain: resolve.
-	v4, v6, err := c.resv.Lookup(context.Background(), host)
+	v4, v6, err := c.resv.Lookup(ctx, host)
 	if err != nil {
 		return nil, err
 	}

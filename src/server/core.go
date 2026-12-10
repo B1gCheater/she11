@@ -30,6 +30,15 @@ const (
 	// direction open after the peer half-closes. Shell sessions still tear
 	// down immediately; this only applies to mode tcp/udp_associate.
 	proxyHalfCloseGrace = 30 * time.Second
+
+	// relayDrainTimeout bounds the wait for the surviving copy after both
+	// stream write sides are closed. Stream.Close only closes the send side,
+	// so an idle peer can otherwise pin the session forever.
+	relayDrainTimeout = 10 * time.Second
+
+	// proxyOpenTimeout gives a client time to resolve and dial a proxy
+	// target. The shell open timeout is too short for DNS plus a TCP dial.
+	proxyOpenTimeout = 60 * time.Second
 )
 
 type clientHandle struct {
@@ -675,6 +684,18 @@ func (s *Server) sendServerInfo(cmdr *commanderHandle) {
 
 // ---- relay / OPEN ----
 
+// forceStreamDeadline wakes a copy blocked in Read or Write on the given
+// stream. Both transports expose deadlines, but the Stream interface does not.
+func forceStreamDeadline(st transport.Stream) {
+	now := time.Now()
+	if d, ok := st.(interface{ SetReadDeadline(time.Time) error }); ok {
+		_ = d.SetReadDeadline(now)
+	}
+	if d, ok := st.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		_ = d.SetWriteDeadline(now)
+	}
+}
+
 // isFileMode reports whether a session carries a file transfer rather than a
 // terminal/command stream.
 func isFileMode(mode string) bool {
@@ -781,6 +802,11 @@ func (s *Server) handleOpen(cmdr *commanderHandle, o proto.Open) {
 	}
 
 	timeout := time.Duration(s.cfg.Limits.OpenShellTimeout) * time.Second
+	if o.Mode == proto.ModeTCP || o.Mode == proto.ModeUDP {
+		if timeout < proxyOpenTimeout {
+			timeout = proxyOpenTimeout
+		}
+	}
 	select {
 	case env := <-pch:
 		switch env.Type {
@@ -909,6 +935,8 @@ func (r *relay) run(s *Server) {
 			remaining = 0
 		case <-time.After(proxyHalfCloseGrace):
 			s.log.Printf("relay %s: proxy half-close grace expired", r.sid)
+			forceStreamDeadline(r.clientStm)
+			forceStreamDeadline(r.cmdrStm)
 		}
 	}
 	// Close the commander side first: a write to a dead client's control
@@ -923,7 +951,14 @@ func (r *relay) run(s *Server) {
 		}()
 	}
 	if remaining > 0 {
-		<-done
+		select {
+		case <-done:
+		case <-time.After(relayDrainTimeout):
+			s.log.Printf("relay %s: stream drain timeout", r.sid)
+			forceStreamDeadline(r.clientStm)
+			forceStreamDeadline(r.cmdrStm)
+			<-done
+		}
 	}
 	if r.proxy {
 		// Proxy sessions never send EXIT; waiting for one would only add noise

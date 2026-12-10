@@ -17,7 +17,9 @@ import (
 )
 
 const (
-	proxyDialTimeout = 10 * time.Second
+	// proxyDialTimeout is the total budget for DNS plus TCP dialing one
+	// proxy target. The relay's proxy open timeout is larger.
+	proxyDialTimeout = 20 * time.Second
 	proxyUDPFlowIdle = 60 * time.Second
 	proxyUDPFlowMax  = 128
 )
@@ -59,14 +61,15 @@ func (c *Client) runTCPConnect(o proto.OpenSession, stm transport.Stream, ctl *f
 }
 
 func (c *Client) dialProxyTCP(ctx context.Context, target string) (*net.TCPConn, error) {
-	cands, err := c.candidates(target)
+	dialCtx, cancel := context.WithTimeout(ctx, proxyDialTimeout)
+	defer cancel()
+	cands, err := c.candidatesCtx(dialCtx, target)
 	if err != nil {
 		return nil, err
 	}
 	var lastErr error
 	for _, cand := range cands {
-		d := net.Dialer{Timeout: proxyDialTimeout}
-		conn, err := d.DialContext(ctx, "tcp", cand)
+		conn, err := (&net.Dialer{}).DialContext(dialCtx, "tcp", cand)
 		if err != nil {
 			lastErr = err
 			continue
@@ -169,11 +172,24 @@ func (c *Client) runUDPAssociate(o proto.OpenSession, stm transport.Stream, ctl 
 		key := string(h.HeaderBytes())
 		flowsMu.Lock()
 		f := flows[key]
-		if f == nil && len(flows) < proxyUDPFlowMax {
-			conn, derr := c.dialProxyUDP(h.Target())
-			if derr == nil {
+		full := len(flows) >= proxyUDPFlowMax
+		flowsMu.Unlock()
+		if f == nil {
+			if full {
+				continue
+			}
+			// Resolve and dial outside flowsMu: a slow DNS lookup must not
+			// stall the idle reaper or other flows.
+			conn, derr := c.dialProxyUDP(ctx, h.Target())
+			if derr != nil {
+				continue
+			}
+			flowsMu.Lock()
+			if existing := flows[key]; existing != nil {
+				_ = conn.Close()
+				f = existing
+			} else {
 				f = &udpFlow{conn: conn, hdr: h}
-				f.last.Store(time.Now().UnixNano())
 				flows[key] = f
 				go c.readUDPFlow(ctx, stm, &writeMu, f, key, func(k string, flow *udpFlow) {
 					flowsMu.Lock()
@@ -183,12 +199,10 @@ func (c *Client) runUDPAssociate(o proto.OpenSession, stm transport.Stream, ctl 
 					flowsMu.Unlock()
 				})
 			}
+			flowsMu.Unlock()
 		}
 		if f != nil {
 			f.last.Store(time.Now().UnixNano())
-		}
-		flowsMu.Unlock()
-		if f != nil {
 			_, _ = f.conn.Write(b[h.DataOffset:])
 		}
 	}
@@ -200,8 +214,8 @@ type udpFlow struct {
 	last atomic.Int64
 }
 
-func (c *Client) dialProxyUDP(target string) (*net.UDPConn, error) {
-	cands, err := c.candidates(target)
+func (c *Client) dialProxyUDP(ctx context.Context, target string) (*net.UDPConn, error) {
+	cands, err := c.candidatesCtx(ctx, target)
 	if err != nil {
 		return nil, err
 	}

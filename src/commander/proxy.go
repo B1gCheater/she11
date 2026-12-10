@@ -247,21 +247,19 @@ func (c *Commander) resolveProxyTarget(servers []ServerConf, target, protoKind s
 		}
 		return nil, err
 	}
-	caps := map[string]bool{}
-	for _, cl := range clients {
-		if cl.ID == id {
-			for _, cap := range cl.Caps {
-				caps[cap] = true
-			}
-			break
-		}
-	}
 	for _, snapshot := range snapshots {
 		if snapshot.err != nil {
 			continue
 		}
 		for _, cl := range snapshot.clients {
 			if cl.ID == id {
+				// Use the capabilities of the exact sighting we will dial;
+				// merging caps across relays can pass the gate against a
+				// client that cannot proxy on the chosen one.
+				caps := map[string]bool{}
+				for _, cap := range cl.Caps {
+					caps[cap] = true
+				}
 				return &proxyTarget{server: snapshot.server, clientID: id, caps: caps}, nil
 			}
 		}
