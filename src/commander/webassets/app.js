@@ -903,10 +903,7 @@
     tab.surface = wrap.querySelector('.ed-surface');
     tab.loadingEl = wrap.querySelector('.ed-loading');
     tab.loadingText = wrap.querySelector('.ed-loading-text');
-    wrap.querySelector('.ed-abort').onclick = async () => {
-      try { if (tab.stageJob) await api('/api/files/cancel?id=' + encodeURIComponent(tab.stageJob), { method: 'POST' }); } catch (_) {}
-      closeFileTab(tab.key, true);
-    };
+    wrap.querySelector('.ed-abort').onclick = () => closeFileTab(tab.key, true);
     return wrap;
   }
   function setEditorLoading(tab, text) {
@@ -955,7 +952,7 @@
     if (dup) { activateFileTab(dup.key); return; }
     const key = `f${++fileSeq}`;
     const tab = {
-      key, cid, kind: 'edit', path, seq: fileSeq, stageId: '', stageJob: '',
+      key, cid, kind: 'edit', path, seq: fileSeq, stageId: '', stageJob: '', stageAbort: null,
       meta: null, handle: null, page: 0, loaded: null, bounds: new Map(), dirty: new Map(),
       detected: { id: 'plain', why: '' }, detectedDone: false, lang: 'auto',
       saving: false, suppress: false, wrap: null, surface: null, loadingEl: null, destroyed: false,
@@ -967,11 +964,20 @@
     await stageEditorTab(tab);
   }
 
+  // The server aborts a stalled staging download after 20s; this is the
+  // browser-side backstop for a wedged HTTP response. `lastAt` only advances
+  // when the job actually reports progress, so a dead transfer cannot keep
+  // the spinner alive by serving unrelated 404s.
+  const STAGE_IDLE_MS = 60000;
   async function stageEditorTab(tab) {
     const jobId = 'stg-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);
+    const ctrl = new AbortController();
     tab.stageJob = jobId;
+    tab.stageAbort = ctrl;
     setEditorLoading(tab, 'Staging remote file...');
-    setEditorStatus(tab, 'Downloading to the commander staging area (cancellable)');
+    setEditorStatus(tab, 'Downloading to the commander staging area (Cancel stops it)');
+    let lastDone = -1;
+    let lastAt = Date.now();
     const timer = setInterval(async () => {
       if (tab.destroyed) return;
       try {
@@ -980,11 +986,17 @@
           const pct = Math.floor((j.done / j.total) * 100);
           setEditorLoading(tab, `Staging remote file... ${pct}% (${fmtBytes(j.done)} / ${fmtBytes(j.total)})`);
         }
+        if (j.status === 'failed' || j.status === 'cancelled') {
+          ctrl.abort();
+          return;
+        }
+        if (j.done !== lastDone) { lastDone = j.done; lastAt = Date.now(); }
+        else if (Date.now() - lastAt > STAGE_IDLE_MS) ctrl.abort();
       } catch (_) {}
     }, 450);
     try {
       const q = `client_id=${encodeURIComponent(tab.cid)}&path=${encodeURIComponent(tab.path)}&job_id=${encodeURIComponent(jobId)}`;
-      const r = await withTransferRetry(() => api('/api/files/stage?' + q, { method: 'POST' }));
+      const r = await withTransferRetry(() => api('/api/files/stage?' + q, { method: 'POST', signal: ctrl.signal }));
       if (tab.destroyed) {
         if (r.result && r.result.stage_id) api('/api/files/stage?id=' + encodeURIComponent(r.result.stage_id), { method: 'DELETE' }).catch(() => {});
         return;
@@ -995,11 +1007,18 @@
       await loadEditorPage(tab, 0);
     } catch (e) {
       if (tab.destroyed) return;
-      toast('Cannot open editor: ' + e.message, 'err');
+      if (e && e.name === 'AbortError') {
+        toast('Staging timed out; the client stopped responding', 'err');
+        // Make sure the server transfer stops too, not just the fetch.
+        api('/api/files/cancel?id=' + encodeURIComponent(jobId), { method: 'POST' }).catch(() => {});
+      } else {
+        toast('Cannot open editor: ' + e.message, 'err');
+      }
       closeFileTab(tab.key, true);
     } finally {
       clearInterval(timer);
       tab.stageJob = '';
+      tab.stageAbort = null;
     }
   }
 
@@ -1147,6 +1166,15 @@
 
   function destroyEditorTab(tab) {
     tab.destroyed = true;
+    // Closing the tab while it is still staging must stop both the HTTP
+    // request and the server-side transfer, otherwise the download keeps
+    // running and the next open has to wait for the same stalled client.
+    if (tab.stageAbort) { try { tab.stageAbort.abort(); } catch (_) {} tab.stageAbort = null; }
+    if (tab.stageJob) {
+      const job = tab.stageJob;
+      tab.stageJob = '';
+      api('/api/files/cancel?id=' + encodeURIComponent(job), { method: 'POST' }).catch(() => {});
+    }
     if (tab.handle) { try { tab.handle.destroy(); } catch (_) {} tab.handle = null; }
     if (tab.wrap) { tab.wrap.remove(); tab.wrap = null; }
     if (tab.stageId) {

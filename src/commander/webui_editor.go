@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -35,6 +37,12 @@ import (
 const (
 	editorSampleBytes  = 64 << 10
 	editorMaxSaveBytes = 64 << 20
+
+	// stageStallTimeout bounds how long a staging download may go without a
+	// byte of progress before the WebUI aborts it. The general transfer idle
+	// timeout can be minutes (it also serves CLI downloads), which is far too
+	// long for a browser spinner.
+	stageStallTimeout = 20 * time.Second
 )
 
 type editorPageBound struct {
@@ -295,18 +303,39 @@ func (w *WebUI) handleFileStage(rw http.ResponseWriter, r *http.Request) {
 		ProtoKind:   kind,
 		IdleTimeout: time.Duration(d.Transfer.IdleTimeout) * time.Second,
 	}
+	// A remote stream can sit half-open after its payload has arrived (dead
+	// client link, lost stream close). Without this, the browser stays on
+	// "100%" until the much longer transfer idle timeout expires.
+	var stalled atomic.Bool
+	watchdog := newStallWatchdog(stageStallTimeout, func() {
+		stalled.Store(true)
+		cancel()
+	})
+	defer watchdog.Stop()
+	started := time.Now()
 	progress := func(done, total int64) {
 		w.jobs.update(jobID, func(j *webUIJob) { j.Done, j.Total = done, total })
+		watchdog.Kick()
 	}
 	if _, err := c.transferDownload(servers, clientID, path, contentPath, opts, filetransfer.ProgressFunc(progress)); err != nil {
+		watchdog.Stop()
 		_ = os.RemoveAll(dir)
 		status := "failed"
-		if errors.Is(err, ErrCancelled) || ctx.Err() != nil {
+		msg := err.Error()
+		switch {
+		case stalled.Load():
+			msg = fmt.Sprintf("staging stalled: no data from the client for %s", stageStallTimeout)
+			log.Printf("webui: stage %s (%s from %s): %s", jobID, path, clientID, msg)
+		case errors.Is(err, ErrCancelled) || ctx.Err() != nil:
 			status = "cancelled"
 		}
-		w.jobs.update(jobID, func(j *webUIJob) { j.Status, j.Error = status, err.Error() })
-		writeAPIError(rw, http.StatusBadRequest, err)
+		w.jobs.update(jobID, func(j *webUIJob) { j.Status, j.Error = status, msg })
+		writeAPIError(rw, http.StatusBadRequest, errors.New(msg))
 		return
+	}
+	watchdog.Stop()
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		log.Printf("webui: stage %s (%s from %s) finished in %s", jobID, path, clientID, elapsed.Round(time.Millisecond))
 	}
 
 	size, sum, err := fileInfo(contentPath)
