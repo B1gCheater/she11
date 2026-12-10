@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -17,6 +18,15 @@ type WebUIStore struct {
 	data WebUIData
 }
 
+// WebUIProxy is the persisted proxy configuration for one client. There is
+// one proxy set per client: an optional SOCKS5 listener plus any number of
+// TCP forwards.
+type WebUIProxy struct {
+	Socks     string     `json:"socks,omitempty"`
+	Maps      []ProxyMap `json:"maps,omitempty"`
+	AutoStart bool       `json:"auto_start,omitempty"`
+}
+
 // WebUIData is the on-disk schema (version 1).
 type WebUIData struct {
 	Version  int                        `json:"version"`
@@ -26,6 +36,7 @@ type WebUIData struct {
 	Editor   WebUIEditor                `json:"editor"`
 	Servers  []WebUIServer              `json:"servers"`
 	Clients  map[string]WebUIClientMeta `json:"clients"`
+	Proxies  map[string]WebUIProxy      `json:"proxies,omitempty"`
 }
 
 // WebUIEditor configures the staged text editor. Staging downloads a remote
@@ -142,6 +153,7 @@ func defaultWebUIData() WebUIData {
 		},
 		Servers: []WebUIServer{},
 		Clients: map[string]WebUIClientMeta{},
+		Proxies: map[string]WebUIProxy{},
 	}
 	return d
 }
@@ -230,6 +242,9 @@ func normalizeWebUIData(d WebUIData) WebUIData {
 	if d.Clients == nil {
 		d.Clients = map[string]WebUIClientMeta{}
 	}
+	if d.Proxies == nil {
+		d.Proxies = map[string]WebUIProxy{}
+	}
 	for i := range d.Servers {
 		if d.Servers[i].ID == "" {
 			d.Servers[i].ID = fmt.Sprintf("srv-%d", i+1)
@@ -288,6 +303,68 @@ func (s *WebUIStore) Snapshot() WebUIData {
 	var out WebUIData
 	_ = json.Unmarshal(raw, &out)
 	return out
+}
+
+// Proxy returns the persisted proxy config for one client.
+func (s *WebUIStore) Proxy(clientID string) WebUIProxy {
+	d := s.Snapshot()
+	return d.Proxies[clientID]
+}
+
+// Proxies returns all persisted proxy configs.
+func (s *WebUIStore) Proxies() map[string]WebUIProxy {
+	return s.Snapshot().Proxies
+}
+
+// SetProxy validates and persists one client's proxy config.
+func (s *WebUIStore) SetProxy(clientID string, cfg WebUIProxy) error {
+	if clientID == "" {
+		return fmt.Errorf("client_id is required")
+	}
+	cfg.Socks = strings.TrimSpace(cfg.Socks)
+	for i := range cfg.Maps {
+		cfg.Maps[i].Listen = strings.TrimSpace(cfg.Maps[i].Listen)
+		cfg.Maps[i].Target = strings.TrimSpace(cfg.Maps[i].Target)
+	}
+	if err := validateWebUIProxy(cfg); err != nil {
+		return err
+	}
+	return s.mutate(func(d *WebUIData) error {
+		if d.Proxies == nil {
+			d.Proxies = map[string]WebUIProxy{}
+		}
+		if cfg.Socks == "" && len(cfg.Maps) == 0 && !cfg.AutoStart {
+			delete(d.Proxies, clientID)
+			return nil
+		}
+		d.Proxies[clientID] = cfg
+		return nil
+	})
+}
+
+func validateWebUIProxy(cfg WebUIProxy) error {
+	if cfg.Socks != "" {
+		if err := validateListenAddr(cfg.Socks); err != nil {
+			return fmt.Errorf("socks5 listen: %w", err)
+		}
+	}
+	seen := map[string]bool{}
+	for _, m := range cfg.Maps {
+		if err := validateListenAddr(m.Listen); err != nil {
+			return fmt.Errorf("forward listen %q: %w", m.Listen, err)
+		}
+		if err := validateTargetAddr(m.Target); err != nil {
+			return fmt.Errorf("forward target %q: %w", m.Target, err)
+		}
+		if seen[m.Listen] {
+			return fmt.Errorf("duplicate forward listen address %s", m.Listen)
+		}
+		seen[m.Listen] = true
+	}
+	if cfg.AutoStart && cfg.Socks == "" && len(cfg.Maps) == 0 {
+		return fmt.Errorf("auto-start requires a listener")
+	}
+	return nil
 }
 
 // ServerDTOs returns the server list with passwords masked.

@@ -10,6 +10,7 @@
   let probeRows = [];
   let focusID = '';
   let focusMode = 'terminal';
+  let proxyTimer = null;
   let openClientIds = [];
   let editingServerID = null;
   let view = 'clients';
@@ -81,6 +82,7 @@
     if (v === 'clients') loadClients();
     if (v === 'settings') renderSettings();
     if (v === 'focus') setTimeout(fitActiveTerm, 40);
+    else stopProxyPolling();
   }
   $$('.nav-item[data-nav]').forEach((el) => (el.onclick = () => goView(el.dataset.nav)));
   $('#collapseNavBtn').onclick = () => {
@@ -367,7 +369,7 @@
   }
 
   function setFocusMode(mode) {
-    if (mode !== 'terminal' && mode !== 'files' && mode !== 'info') mode = 'terminal';
+    if (mode !== 'terminal' && mode !== 'files' && mode !== 'proxy' && mode !== 'info') mode = 'terminal';
     focusMode = mode;
     $$('#focusModeSwitch button').forEach((b) => b.classList.toggle('active', b.dataset.fmode === mode));
     $$('.focus-pane').forEach((p) => p.classList.remove('active'));
@@ -376,7 +378,13 @@
       const g = el.dataset.railgroup;
       el.classList.toggle('active', mode === 'terminal' ? g === 'terminal' : mode === 'files' && (g === 'files' || g === 'editor'));
     });
-    if (mode !== 'info') setTimeout(fitActiveTerm, 60);
+    if (mode === 'proxy') {
+      startProxyPolling();
+      loadProxy(true);
+    } else {
+      stopProxyPolling();
+    }
+    if (mode !== 'info' && mode !== 'proxy') setTimeout(fitActiveTerm, 60);
   }
   $$('#focusModeSwitch button').forEach((b) => (b.onclick = () => setFocusMode(b.dataset.fmode)));
 
@@ -417,6 +425,153 @@
     }
     setFocusMode(group === 'terminal' ? 'terminal' : 'files');
   }));
+
+  /* ---------- proxy pane ---------- */
+  function stopProxyPolling() {
+    if (proxyTimer) { clearInterval(proxyTimer); proxyTimer = null; }
+  }
+  function startProxyPolling() {
+    stopProxyPolling();
+    proxyTimer = setInterval(() => {
+      if (focusMode !== 'proxy' || view !== 'focus') { stopProxyPolling(); return; }
+      refreshProxyStatus().catch(() => {});
+    }, 2000);
+  }
+  async function loadProxy(fill) {
+    if (!focusID) return;
+    try {
+      const r = await api('/api/proxies?client_id=' + encodeURIComponent(focusID));
+      if (fill) fillProxyForm(r.config || {});
+      renderProxyStatus(r.status || {}, r.config || {});
+    } catch (e) {
+      toast('Cannot load proxy settings: ' + e.message, 'err');
+    }
+  }
+  async function refreshProxyStatus() {
+    if (!focusID || focusMode !== 'proxy') return;
+    const r = await api('/api/proxies?client_id=' + encodeURIComponent(focusID));
+    renderProxyStatus(r.status || {}, r.config || {});
+  }
+  function fillProxyForm(cfg) {
+    const socks = cfg.socks || '';
+    $('#proxySocksEnable').checked = !!socks;
+    $('#proxySocksListen').value = socks;
+    $('#proxySocksListen').disabled = !socks;
+    $('#proxyAutoStart').checked = !!cfg.auto_start;
+    renderProxyMapRows(cfg.maps || []);
+  }
+  function addProxyMapRow(listen, target) {
+    const row = document.createElement('div');
+    row.className = 'proxy-map-row';
+    row.innerHTML = `<input class="input mono" data-pmap-listen placeholder="127.0.0.1:1022" value="${esc(listen)}">
+      <span class="proxy-arrow">-></span>
+      <input class="input mono" data-pmap-target placeholder="127.0.0.1:22" value="${esc(target)}">
+      <button class="icon-btn" data-pmap-remove title="Remove forward">×</button>`;
+    row.querySelector('[data-pmap-remove]').onclick = () => {
+      row.remove();
+      if (!$('#proxyMapRows').children.length) addProxyMapRow('', '');
+    };
+    $('#proxyMapRows').appendChild(row);
+  }
+  function renderProxyMapRows(maps) {
+    $('#proxyMapRows').innerHTML = '';
+    const list = maps && maps.length ? maps : [{ listen: '', target: '' }];
+    list.forEach((m) => addProxyMapRow(m.listen || '', m.target || ''));
+  }
+  function collectProxyMaps() {
+    const maps = [];
+    for (const row of $$('#proxyMapRows .proxy-map-row')) {
+      const listen = row.querySelector('[data-pmap-listen]').value.trim();
+      const target = row.querySelector('[data-pmap-target]').value.trim();
+      if (!listen && !target) continue;
+      if (!listen || !target) {
+        toast('Each forward needs both a listen and a target address', 'err');
+        return null;
+      }
+      maps.push({ listen, target });
+    }
+    return maps;
+  }
+  function renderProxyStatus(st, cfg) {
+    const el = $('#proxyStatus');
+    if (!el) return;
+    const running = !!(st && st.running);
+    let text, cls = 'proxy-status';
+    if (running) {
+      const listens = [];
+      if (st.socks) listens.push('SOCKS5 ' + st.socks);
+      (st.maps || []).forEach((m) => listens.push(`${m.listen} -> ${m.target}`));
+      text = `Running · ${st.active_conns || 0} connection(s)`;
+      if (st.relay) text += ` · relay ${st.relay}`;
+      if (listens.length) text += '\n' + listens.join('\n');
+      cls += ' ok';
+    } else if (st && st.error) {
+      text = 'Error: ' + st.error;
+      cls += ' err';
+    } else {
+      const c = clientByID(focusID);
+      text = c && !c.online ? 'Stopped · client offline' : 'Stopped';
+    }
+    el.className = cls;
+    el.textContent = text;
+    $('#proxyStartBtn').disabled = running;
+    $('#proxyStopBtn').disabled = !running;
+  }
+  async function saveProxySettings(silent) {
+    if (!focusID) return null;
+    const maps = collectProxyMaps();
+    if (maps === null) return null;
+    const socks = $('#proxySocksEnable').checked ? $('#proxySocksListen').value.trim() : '';
+    if ($('#proxySocksEnable').checked && !socks) {
+      toast('SOCKS5 listen address is required', 'err');
+      return null;
+    }
+    try {
+      const r = await put('/api/proxies/' + encodeURIComponent(focusID), {
+        socks, maps, auto_start: $('#proxyAutoStart').checked,
+      });
+      if (!silent) toast('Proxy settings saved', 'ok');
+      if (r.config) fillProxyForm(r.config);
+      renderProxyStatus(r.status || {}, r.config || { socks, maps });
+      return r;
+    } catch (e) {
+      toast('Cannot save proxy: ' + e.message, 'err');
+      return null;
+    }
+  }
+  async function startProxy() {
+    const saved = await saveProxySettings(true);
+    if (!saved) return;
+    if (saved.status && saved.status.running) { toast('Proxy restarted', 'ok'); return; }
+    try {
+      const r = await post('/api/proxies/' + encodeURIComponent(focusID) + '/start');
+      renderProxyStatus(r.status || {}, saved.config || {});
+      toast('Proxy started', 'ok');
+    } catch (e) {
+      toast('Cannot start proxy: ' + e.message, 'err');
+      refreshProxyStatus().catch(() => {});
+    }
+  }
+  async function stopProxy() {
+    if (!focusID) return;
+    try {
+      const r = await post('/api/proxies/' + encodeURIComponent(focusID) + '/stop');
+      renderProxyStatus(r.status || {}, {});
+      toast('Proxy stopped', 'ok');
+    } catch (e) {
+      toast('Cannot stop proxy: ' + e.message, 'err');
+    }
+  }
+  $('#proxyAddMapBtn').onclick = () => addProxyMapRow('', '');
+  $('#proxySaveBtn').onclick = () => saveProxySettings(false);
+  $('#proxyStartBtn').onclick = startProxy;
+  $('#proxyStopBtn').onclick = stopProxy;
+  $('#proxySocksEnable').onchange = () => {
+    const on = $('#proxySocksEnable').checked;
+    $('#proxySocksListen').disabled = !on;
+    if (on && !$('#proxySocksListen').value) $('#proxySocksListen').value = '127.0.0.1:1080';
+    if (on) $('#proxySocksListen').focus();
+  };
 
   /* ---------- terminal sessions ---------- */
   const termSessions = new Map(); // key -> {cid, shell, term, fit, ws, el, key}

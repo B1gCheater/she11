@@ -27,6 +27,7 @@ type WebUI struct {
 	sessions  *webUISessions
 	jobs      *webUIJobs
 	stages    *webUIStages
+	proxies   *webUIProxies
 	server    *http.Server
 	port      int
 	noBrowser bool
@@ -40,11 +41,13 @@ func NewWebUI(base *Commander, store *WebUIStore, portOverride int, noBrowser bo
 	if portOverride > 0 {
 		port = portOverride
 	}
-	return &WebUI{
+	w := &WebUI{
 		cmd: base, store: store, sessions: newWebUISessions(),
 		jobs: newWebUIJobs(), stages: newWebUIStages(),
 		port: port, noBrowser: noBrowser, done: make(chan struct{}),
 	}
+	w.proxies = newWebUIProxies(w)
+	return w
 }
 
 // StartWebUI is a convenience wrapper used by embedders.
@@ -75,7 +78,9 @@ func (w *WebUI) Run() error {
 	}
 	fmt.Fprintf(os.Stderr, "she11 WebUI listening on %s (Ctrl+C to stop)\n", addr)
 	go w.stageJanitor()
+	go w.proxies.AutoStart()
 	err = w.server.Serve(ln)
+	w.proxies.Close()
 	w.sessions.CloseAll()
 	w.stages.closeAll()
 	if err == http.ErrServerClosed {
@@ -97,10 +102,12 @@ func (w *WebUI) Shutdown(ctx context.Context) error {
 		}
 	}
 	if w.server == nil {
+		w.proxies.Close()
 		w.sessions.CloseAll()
 		return nil
 	}
 	err := w.server.Shutdown(ctx)
+	w.proxies.Close()
 	w.sessions.CloseAll()
 	return err
 }
@@ -169,6 +176,10 @@ func (w *WebUI) routes(mux *http.ServeMux) {
 	})
 
 	mux.HandleFunc("GET /api/state", w.handleState)
+	mux.HandleFunc("GET /api/proxies", w.handleProxyGet)
+	mux.HandleFunc("PUT /api/proxies/{client_id}", w.handleProxyPut)
+	mux.HandleFunc("POST /api/proxies/{client_id}/start", w.handleProxyStart)
+	mux.HandleFunc("POST /api/proxies/{client_id}/stop", w.handleProxyStop)
 	mux.HandleFunc("POST /api/servers", w.handleAddServer)
 	mux.HandleFunc("PUT /api/servers/", w.handleUpdateServer)
 	mux.HandleFunc("DELETE /api/servers/", w.handleDeleteServer)

@@ -262,3 +262,33 @@ func TestWebUISetClientMetaClearsAlias(t *testing.T) {
 		t.Fatalf("alias not cleared: %q", got)
 	}
 }
+
+func TestWebUIStoreProxyConfig(t *testing.T) {
+	s, err := NewWebUIStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := WebUIProxy{
+		Socks:     "127.0.0.1:1080",
+		Maps:      []ProxyMap{{Listen: "127.0.0.1:1022", Target: "127.0.0.1:22"}},
+		AutoStart: true,
+	}
+	if err := s.SetProxy("client1", cfg); err != nil {
+		t.Fatal(err)
+	}
+	got := s.Proxy("client1")
+	if got.Socks != cfg.Socks || len(got.Maps) != 1 || got.Maps[0] != cfg.Maps[0] || !got.AutoStart {
+		t.Fatalf("proxy config lost: %+v", got)
+	}
+	if err := s.SetProxy("client1", WebUIProxy{Socks: "nonsense"}); err == nil {
+		t.Fatal("invalid socks listen accepted")
+	}
+	if err := s.SetProxy("client1", WebUIProxy{
+		Maps: []ProxyMap{{Listen: "127.0.0.1:1022", Target: "127.0.0.1:22"}, {Listen: "127.0.0.1:1022", Target: "127.0.0.1:23"}},
+	}); err == nil {
+		t.Fatal("duplicate forward listen accepted")
+	}
+	if err := s.SetProxy("client1", WebUIProxy{AutoStart: true}); err == nil {
+		t.Fatal("auto-start without a listener accepted")
+	}
+}

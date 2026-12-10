@@ -164,6 +164,7 @@
           <div class="segmented" id="focusModeSwitch">
             <button data-fmode="terminal" class="active">Terminal</button>
             <button data-fmode="files">Files</button>
+            <button data-fmode="proxy">Proxy</button>
             <button data-fmode="info">Info</button>
           </div>
           <span class="focus-title" id="focusAliasTitle">-</span>
@@ -242,6 +243,30 @@
               </div>
               <div class="editor-host" id="editorHost"></div>
               <div class="editor-status"><span id="editorStatus">Ready</span><span class="mono" id="editorLines"></span></div>
+            </div>
+          </div>
+          <div class="focus-pane" data-fpane="proxy">
+            <div class="focus-info proxy-pane">
+              <div class="card">
+                <div class="card-title">SOCKS5</div>
+                <label class="check-line" style="margin-top:0"><input type="checkbox" id="proxySocksEnable"><span>Enable SOCKS5</span></label>
+                <div class="field" style="margin-top:10px"><label>Listen address</label><input class="input mono" id="proxySocksListen" placeholder="127.0.0.1:1080"></div>
+                <div class="proxy-hint">TCP CONNECT and UDP ASSOCIATE. Target DNS is resolved by the client.</div>
+              </div>
+              <div class="card">
+                <div class="card-title">Port forwards</div>
+                <div id="proxyMapRows"></div>
+                <button class="btn sm" id="proxyAddMapBtn">+ Add forward</button>
+              </div>
+              <div class="card">
+                <label class="check-line" style="margin-top:0"><input type="checkbox" id="proxyAutoStart"><span>Restore this proxy when the WebUI starts (only if the client is online)</span></label>
+                <div class="head-actions" style="margin-top:12px">
+                  <button class="btn primary" id="proxySaveBtn">Save</button>
+                  <button class="btn" id="proxyStartBtn">Start</button>
+                  <button class="btn" id="proxyStopBtn">Stop</button>
+                </div>
+                <div class="proxy-status" id="proxyStatus">Not configured</div>
+              </div>
             </div>
           </div>
           <div class="focus-pane" data-fpane="info">

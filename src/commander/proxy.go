@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"she11/src/shared/proto"
@@ -20,8 +21,8 @@ import (
 // ProxyMap is one local TCP listener on the commander that forwards to a
 // target reachable from the client.
 type ProxyMap struct {
-	Listen string
-	Target string
+	Listen string `json:"listen"`
+	Target string `json:"target"`
 }
 
 // ProxyOptions configures one long-running proxy process.
@@ -269,28 +270,66 @@ func (c *Commander) resolveProxyTarget(servers []ServerConf, target, protoKind s
 }
 
 type proxyServer struct {
-	sess *proxySession
-	max  int
-	idle time.Duration
-	sem  chan struct{}
+	sess   *proxySession
+	max    int
+	idle   time.Duration
+	sem    chan struct{}
+	active atomic.Int64
 }
 
-// RunProxy resolves the target, binds every listener and blocks until ctx is
-// cancelled.
-func (c *Commander) RunProxy(ctx context.Context, servers []ServerConf, client string, opts ProxyOptions) error {
+// ProxyStatus is the live state shown by the WebUI and printed by the CLI.
+type ProxyStatus struct {
+	ClientID    string     `json:"client_id"`
+	Relay       string     `json:"relay,omitempty"`
+	Socks       string     `json:"socks,omitempty"`
+	Maps        []ProxyMap `json:"maps,omitempty"`
+	Running     bool       `json:"running"`
+	ActiveConns int64      `json:"active_conns"`
+	Error       string     `json:"error,omitempty"`
+}
+
+// ProxyRunner is a started proxy that can be stopped and inspected. The CLI
+// blocks on its context; the WebUI keeps it in a map.
+type ProxyRunner struct {
+	sess      *proxySession
+	srv       *proxyServer
+	listeners []net.Listener
+	cancel    context.CancelFunc
+	mu        sync.Mutex
+	status    ProxyStatus
+}
+
+// StartProxy resolves the target, binds every listener and returns a runner.
+// The target must be online at this point; a WebUI auto-start simply skips
+// clients that are offline.
+func (c *Commander) StartProxy(ctx context.Context, servers []ServerConf, client string, opts ProxyOptions) (*ProxyRunner, error) {
 	if client == "" {
-		return fmt.Errorf("--client is required")
+		return nil, fmt.Errorf("--client is required")
 	}
 	if opts.Listen == "" && len(opts.Maps) == 0 {
-		return fmt.Errorf("nothing to listen on: pass --listen and/or --map")
+		return nil, fmt.Errorf("nothing to listen on: pass --listen and/or --map")
 	}
+	if opts.Listen != "" {
+		if err := validateListenAddr(opts.Listen); err != nil {
+			return nil, fmt.Errorf("socks5 listen: %w", err)
+		}
+	}
+	for _, m := range opts.Maps {
+		if err := validateListenAddr(m.Listen); err != nil {
+			return nil, fmt.Errorf("forward %s: %w", m.Listen, err)
+		}
+		if err := validateTargetAddr(m.Target); err != nil {
+			return nil, fmt.Errorf("forward %s: %w", m.Listen, err)
+		}
+	}
+
 	sess, err := newProxySession(c, servers, client, opts.ProtoKind)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer sess.Close()
 	if len(opts.Maps) > 0 && !sess.target.caps[proto.CapTCP] {
-		return codedErrorf(errCodeCapability, "client %q does not support TCP proxying (upgrade the client)", sess.target.clientID)
+		sess.Close()
+		return nil, codedErrorf(errCodeCapability, "client %q does not support TCP proxying (upgrade the client)", sess.target.clientID)
 	}
 	if opts.Listen != "" {
 		if !sess.target.caps[proto.CapTCP] {
@@ -300,43 +339,104 @@ func (c *Commander) RunProxy(ctx context.Context, servers []ServerConf, client s
 			log.Printf("warning: client %q lacks UDP proxy support; SOCKS5 UDP ASSOCIATE will fail", sess.target.clientID)
 		}
 	}
+
+	runCtx, cancel := context.WithCancel(ctx)
 	srv := &proxyServer{sess: sess, max: opts.MaxConns, idle: opts.Idle}
 	if srv.max > 0 {
 		srv.sem = make(chan struct{}, srv.max)
 	}
-	var listeners []net.Listener
-	defer func() {
-		for _, ln := range listeners {
-			_ = ln.Close()
-		}
-	}()
+	r := &ProxyRunner{
+		sess:   sess,
+		srv:    srv,
+		cancel: cancel,
+		status: ProxyStatus{
+			ClientID: sess.target.clientID,
+			Relay:    sess.target.server.Name,
+			Running:  true,
+		},
+	}
 
 	if opts.Listen != "" {
 		ln, err := net.Listen("tcp", opts.Listen)
 		if err != nil {
-			return fmt.Errorf("socks5 listen %s: %w", opts.Listen, err)
+			r.abortStart()
+			return nil, fmt.Errorf("socks5 listen %s: %w", opts.Listen, err)
 		}
-		listeners = append(listeners, ln)
+		r.listeners = append(r.listeners, ln)
+		r.status.Socks = ln.Addr().String()
 		warnNonLoopback(ln.Addr().String())
-		fmt.Printf("proxy socks5 listening on %s via %s (relay %s)\n",
-			ln.Addr(), sess.target.clientID, sess.target.server.Name)
-		go srv.serve(ctx, ln, srv.handleSocks)
+		go srv.serve(runCtx, ln, srv.handleSocks)
 	}
 	for _, m := range opts.Maps {
-		m := m
 		ln, err := net.Listen("tcp", m.Listen)
 		if err != nil {
-			return fmt.Errorf("forward listen %s: %w", m.Listen, err)
+			r.abortStart()
+			return nil, fmt.Errorf("forward listen %s: %w", m.Listen, err)
 		}
-		listeners = append(listeners, ln)
+		r.listeners = append(r.listeners, ln)
+		r.status.Maps = append(r.status.Maps, ProxyMap{Listen: ln.Addr().String(), Target: m.Target})
 		warnNonLoopback(ln.Addr().String())
-		fmt.Printf("proxy forward %s -> %s via %s (relay %s)\n",
-			ln.Addr(), m.Target, sess.target.clientID, sess.target.server.Name)
-		go srv.serve(ctx, ln, func(ctx context.Context, conn net.Conn) {
-			srv.handleForward(ctx, conn, m.Target)
+		target := m.Target
+		go srv.serve(runCtx, ln, func(ctx context.Context, conn net.Conn) {
+			srv.handleForward(ctx, conn, target)
 		})
 	}
+	return r, nil
+}
+
+func (r *ProxyRunner) abortStart() {
+	for _, ln := range r.listeners {
+		_ = ln.Close()
+	}
+	r.cancel()
+	r.sess.Close()
+	r.mu.Lock()
+	r.status.Running = false
+	r.mu.Unlock()
+}
+
+// Status returns a snapshot with the live connection count.
+func (r *ProxyRunner) Status() ProxyStatus {
+	r.mu.Lock()
+	st := r.status
+	r.mu.Unlock()
+	st.ActiveConns = r.srv.active.Load()
+	return st
+}
+
+// Stop closes the listeners and the persistent relay connection. Active
+// copies fail and unwind on their own.
+func (r *ProxyRunner) Stop() {
+	r.mu.Lock()
+	if !r.status.Running {
+		r.mu.Unlock()
+		return
+	}
+	r.status.Running = false
+	r.mu.Unlock()
+	r.cancel()
+	for _, ln := range r.listeners {
+		_ = ln.Close()
+	}
+	r.sess.Close()
+}
+
+// RunProxy is the CLI entry point: start, print the effective addresses and
+// block until the context is cancelled.
+func (c *Commander) RunProxy(ctx context.Context, servers []ServerConf, client string, opts ProxyOptions) error {
+	r, err := c.StartProxy(ctx, servers, client, opts)
+	if err != nil {
+		return err
+	}
+	st := r.Status()
+	if st.Socks != "" {
+		fmt.Printf("proxy socks5 listening on %s via %s (relay %s)\n", st.Socks, st.ClientID, st.Relay)
+	}
+	for _, m := range st.Maps {
+		fmt.Printf("proxy forward %s -> %s via %s (relay %s)\n", m.Listen, m.Target, st.ClientID, st.Relay)
+	}
 	<-ctx.Done()
+	r.Stop()
 	return nil
 }
 
@@ -376,7 +476,9 @@ func (s *proxyServer) serve(ctx context.Context, ln net.Listener, handle func(co
 			_ = conn.Close()
 			continue
 		}
+		s.active.Add(1)
 		go func() {
+			defer s.active.Add(-1)
 			defer s.release()
 			defer conn.Close()
 			handle(ctx, conn)
