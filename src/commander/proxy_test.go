@@ -10,7 +10,7 @@ func TestParseProxyMaps(t *testing.T) {
 	maps, err := ParseProxyMaps([]string{
 		"127.0.0.1:1022=127.0.0.1:22, 127.0.0.1:8443=host:443",
 		"[::1]:9000=[::1]:9001",
-	})
+	}, "tcp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,6 +19,15 @@ func TestParseProxyMaps(t *testing.T) {
 	}
 	if maps[0].Listen != "127.0.0.1:1022" || maps[1].Target != "host:443" || maps[2].Listen != "[::1]:9000" {
 		t.Fatalf("unexpected maps: %+v", maps)
+	}
+	for _, m := range maps {
+		if m.Proto != "tcp" {
+			t.Fatalf("proto = %q", m.Proto)
+		}
+	}
+	udp, err := ParseProxyMaps([]string{"127.0.0.1:5353=127.0.0.1:53"}, "udp")
+	if err != nil || len(udp) != 1 || udp[0].Proto != "udp" {
+		t.Fatalf("udp map: %+v %v", udp, err)
 	}
 }
 
@@ -32,9 +41,12 @@ func TestParseProxyMapsRejects(t *testing.T) {
 		{},
 	}
 	for _, c := range cases {
-		if _, err := ParseProxyMaps(c); err == nil {
+		if _, err := ParseProxyMaps(c, "tcp"); err == nil {
 			t.Fatalf("accepted %v", c)
 		}
+	}
+	if _, err := ParseProxyMaps([]string{"127.0.0.1:5353=127.0.0.1:53"}, "sctp"); err == nil {
+		t.Fatal("bad protocol accepted")
 	}
 }
 

@@ -201,6 +201,7 @@ table.tbl tr:hover td { background: var(--bg-hover); }
 .proxy-listen-row .input { flex: 1; min-width: 0; }
 .proxy-map-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
 .proxy-map-row .input { flex: 1; min-width: 0; }
+.proxy-map-row .select { flex: 0 0 74px; width: 74px; padding: 5px 6px; }
 .proxy-arrow { color: var(--text-3); font-family: var(--mono); font-size: 11px; }
 .proxy-map-row .icon-btn { width: 26px; height: 26px; min-width: 26px; }
 .proxy-status { margin-top: 12px; padding: 7px 9px; border-radius: 7px; background: var(--bg-input); border: 1px solid var(--border); font-family: var(--mono); font-size: 11.5px; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }

@@ -19,15 +19,16 @@ const proxyUsage = `proxy - route local traffic through a client
 
 usage:
   commander proxy socks5 --client ID --listen ADDR [options]
-  commander proxy forward --client ID --map "LISTEN=TARGET,..." [options]
+  commander proxy forward --client ID [--tcp-map SPEC] [--udp-map SPEC]
 
 socks5 options:
   --listen ADDR              required, e.g. 127.0.0.1:1080
 
 forward options:
-  --map SPEC                 required, repeatable. Comma-separated entries of
-                             LISTEN=TARGET, e.g.
+  --tcp-map SPEC             TCP forwards, repeatable. Comma-separated
+                             LISTEN=TARGET entries, e.g.
                              "127.0.0.1:1022=127.0.0.1:22,127.0.0.1:8443=127.0.0.1:443"
+  --udp-map SPEC             UDP forwards, same syntax
 
 common options:
   --client ID                target client (alias, id or hostname)
@@ -50,7 +51,8 @@ notes:
 examples:
   commander proxy socks5 --client onccspco --listen 127.0.0.1:1080
   commander proxy forward --client onccspco \
-    --map "127.0.0.1:1022=127.0.0.1:22,127.0.0.1:8443=127.0.0.1:443"
+    --tcp-map "127.0.0.1:1022=127.0.0.1:22,127.0.0.1:8443=127.0.0.1:443" \
+    --udp-map "127.0.0.1:5353=127.0.0.1:53"
 `
 
 type stringList []string
@@ -67,7 +69,8 @@ func (s *stringList) Set(v string) error {
 func splitProxyArgs(argv []string) (string, []string, bool) {
 	takesValue := map[string]bool{
 		"-c": true, "--config": true, "--timeout": true, "--ip-protocol": true,
-		"--server": true, "--client": true, "--listen": true, "--map": true,
+		"--server": true, "--client": true, "--listen": true,
+		"--tcp-map": true, "--udp-map": true, "--map": true,
 		"--max-conns": true, "--idle": true,
 	}
 	help := false
@@ -116,7 +119,8 @@ func runProxyCommand(argv []string) int {
 		maxConns   int
 		idleSec    int
 		helpFlag   bool
-		maps       stringList
+		tcpMaps    stringList
+		udpMaps    stringList
 	)
 	fs.StringVar(&configPath, "c", "", "")
 	fs.StringVar(&configPath, "config", "", "")
@@ -134,7 +138,10 @@ func runProxyCommand(argv []string) int {
 	case "socks5":
 		fs.StringVar(&listen, "listen", "", "")
 	case "forward":
-		fs.Var(&maps, "map", "")
+		fs.Var(&tcpMaps, "tcp-map", "")
+		fs.Var(&udpMaps, "udp-map", "")
+		// Deprecated alias for the old single-protocol flag.
+		fs.Var(&tcpMaps, "map", "")
 	}
 	if err := fs.Parse(rest); err != nil {
 		return 2
@@ -176,9 +183,24 @@ func runProxyCommand(argv []string) int {
 		}
 	case "forward":
 		var err error
-		proxyMaps, err = commander.ParseProxyMaps(maps)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "invalid --map: %v\n", err)
+		var tcpParsed, udpParsed []commander.ProxyMap
+		if len(tcpMaps) > 0 {
+			tcpParsed, err = commander.ParseProxyMaps(tcpMaps, "tcp")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "invalid --tcp-map: %v\n", err)
+				return 2
+			}
+		}
+		if len(udpMaps) > 0 {
+			udpParsed, err = commander.ParseProxyMaps(udpMaps, "udp")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "invalid --udp-map: %v\n", err)
+				return 2
+			}
+		}
+		proxyMaps = append(tcpParsed, udpParsed...)
+		if len(proxyMaps) == 0 {
+			fmt.Fprintln(os.Stderr, "at least one --tcp-map or --udp-map is required")
 			return 2
 		}
 	}

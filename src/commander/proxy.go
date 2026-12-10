@@ -18,11 +18,13 @@ import (
 	"she11/src/shared/transport"
 )
 
-// ProxyMap is one local TCP listener on the commander that forwards to a
-// target reachable from the client.
+// ProxyMap is one local listener on the commander that forwards to a target
+// reachable from the client. Proto is "tcp" or "udp"; empty means tcp so old
+// configurations keep working.
 type ProxyMap struct {
 	Listen string `json:"listen"`
 	Target string `json:"target"`
+	Proto  string `json:"proto,omitempty"`
 }
 
 // ProxyOptions configures one long-running proxy process.
@@ -34,9 +36,14 @@ type ProxyOptions struct {
 	ProtoKind string
 }
 
-// ParseProxyMaps parses --map values such as
-// "127.0.0.1:1022=127.0.0.1:22,127.0.0.1:8443=127.0.0.1:443".
-func ParseProxyMaps(specs []string) ([]ProxyMap, error) {
+// ParseProxyMaps parses map values such as
+// "127.0.0.1:1022=127.0.0.1:22,127.0.0.1:8443=127.0.0.1:443". proto is
+// "tcp" or "udp".
+func ParseProxyMaps(specs []string, proto string) ([]ProxyMap, error) {
+	proto, err := normalizeProxyProto(proto)
+	if err != nil {
+		return nil, err
+	}
 	var out []ProxyMap
 	seen := map[string]bool{}
 	for _, spec := range specs {
@@ -60,13 +67,30 @@ func ParseProxyMaps(specs []string) ([]ProxyMap, error) {
 				return nil, fmt.Errorf("proxy map: duplicate listen address %s", listen)
 			}
 			seen[listen] = true
-			out = append(out, ProxyMap{Listen: listen, Target: target})
+			out = append(out, ProxyMap{Listen: listen, Target: target, Proto: proto})
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("at least one --map entry is required")
+		return nil, fmt.Errorf("at least one mapping is required")
 	}
 	return out, nil
+}
+
+func normalizeProxyProto(proto string) (string, error) {
+	if proto == "" {
+		return "tcp", nil
+	}
+	if proto != "tcp" && proto != "udp" {
+		return "", fmt.Errorf("proxy protocol must be tcp or udp")
+	}
+	return proto, nil
+}
+
+func proxyMapProto(m ProxyMap) string {
+	if m.Proto == "udp" {
+		return "udp"
+	}
+	return "tcp"
 }
 
 func validateListenAddr(s string) error {
@@ -292,6 +316,7 @@ type ProxyRunner struct {
 	sess      *proxySession
 	srv       *proxyServer
 	listeners []net.Listener
+	udpConns  []*net.UDPConn
 	cancel    context.CancelFunc
 	mu        sync.Mutex
 	status    ProxyStatus
@@ -305,19 +330,30 @@ func (c *Commander) StartProxy(ctx context.Context, servers []ServerConf, client
 		return nil, fmt.Errorf("--client is required")
 	}
 	if opts.Listen == "" && len(opts.Maps) == 0 {
-		return nil, fmt.Errorf("nothing to listen on: pass --listen and/or --map")
+		return nil, fmt.Errorf("nothing to listen on: pass --listen and/or --tcp-map/--udp-map")
 	}
 	if opts.Listen != "" {
 		if err := validateListenAddr(opts.Listen); err != nil {
 			return nil, fmt.Errorf("socks5 listen: %w", err)
 		}
 	}
-	for _, m := range opts.Maps {
-		if err := validateListenAddr(m.Listen); err != nil {
-			return nil, fmt.Errorf("forward %s: %w", m.Listen, err)
+	needTCP, needUDP := false, false
+	for i := range opts.Maps {
+		protoName, err := normalizeProxyProto(opts.Maps[i].Proto)
+		if err != nil {
+			return nil, fmt.Errorf("forward %s: %w", opts.Maps[i].Listen, err)
 		}
-		if err := validateTargetAddr(m.Target); err != nil {
-			return nil, fmt.Errorf("forward %s: %w", m.Listen, err)
+		opts.Maps[i].Proto = protoName
+		if err := validateListenAddr(opts.Maps[i].Listen); err != nil {
+			return nil, fmt.Errorf("%s forward %s: %w", protoName, opts.Maps[i].Listen, err)
+		}
+		if err := validateTargetAddr(opts.Maps[i].Target); err != nil {
+			return nil, fmt.Errorf("%s forward %s: %w", protoName, opts.Maps[i].Listen, err)
+		}
+		if protoName == "udp" {
+			needUDP = true
+		} else {
+			needTCP = true
 		}
 	}
 
@@ -325,9 +361,13 @@ func (c *Commander) StartProxy(ctx context.Context, servers []ServerConf, client
 	if err != nil {
 		return nil, err
 	}
-	if len(opts.Maps) > 0 && !sess.target.caps[proto.CapTCP] {
+	if needTCP && !sess.target.caps[proto.CapTCP] {
 		sess.Close()
 		return nil, codedErrorf(errCodeCapability, "client %q does not support TCP proxying (upgrade the client)", sess.target.clientID)
+	}
+	if needUDP && !sess.target.caps[proto.CapUDP] {
+		sess.Close()
+		return nil, codedErrorf(errCodeCapability, "client %q does not support UDP proxying (upgrade the client)", sess.target.clientID)
 	}
 	if opts.Listen != "" {
 		if !sess.target.caps[proto.CapTCP] {
@@ -366,13 +406,34 @@ func (c *Commander) StartProxy(ctx context.Context, servers []ServerConf, client
 		go srv.serve(runCtx, ln, srv.handleSocks)
 	}
 	for _, m := range opts.Maps {
+		if proxyMapProto(m) == "udp" {
+			addr, err := net.ResolveUDPAddr("udp", m.Listen)
+			if err != nil {
+				r.abortStart()
+				return nil, fmt.Errorf("udp forward listen %s: %w", m.Listen, err)
+			}
+			conn, err := net.ListenUDP("udp", addr)
+			if err != nil {
+				r.abortStart()
+				return nil, fmt.Errorf("udp forward listen %s: %w", m.Listen, err)
+			}
+			r.udpConns = append(r.udpConns, conn)
+			r.status.Maps = append(r.status.Maps, ProxyMap{
+				Listen: conn.LocalAddr().String(), Target: m.Target, Proto: "udp",
+			})
+			warnNonLoopback(conn.LocalAddr().String())
+			go srv.serveUDP(runCtx, conn, m)
+			continue
+		}
 		ln, err := net.Listen("tcp", m.Listen)
 		if err != nil {
 			r.abortStart()
-			return nil, fmt.Errorf("forward listen %s: %w", m.Listen, err)
+			return nil, fmt.Errorf("tcp forward listen %s: %w", m.Listen, err)
 		}
 		r.listeners = append(r.listeners, ln)
-		r.status.Maps = append(r.status.Maps, ProxyMap{Listen: ln.Addr().String(), Target: m.Target})
+		r.status.Maps = append(r.status.Maps, ProxyMap{
+			Listen: ln.Addr().String(), Target: m.Target, Proto: "tcp",
+		})
 		warnNonLoopback(ln.Addr().String())
 		target := m.Target
 		go srv.serve(runCtx, ln, func(ctx context.Context, conn net.Conn) {
@@ -385,6 +446,9 @@ func (c *Commander) StartProxy(ctx context.Context, servers []ServerConf, client
 func (r *ProxyRunner) abortStart() {
 	for _, ln := range r.listeners {
 		_ = ln.Close()
+	}
+	for _, conn := range r.udpConns {
+		_ = conn.Close()
 	}
 	r.cancel()
 	r.sess.Close()
@@ -416,6 +480,9 @@ func (r *ProxyRunner) Stop() {
 	for _, ln := range r.listeners {
 		_ = ln.Close()
 	}
+	for _, conn := range r.udpConns {
+		_ = conn.Close()
+	}
 	r.sess.Close()
 }
 
@@ -431,7 +498,8 @@ func (c *Commander) RunProxy(ctx context.Context, servers []ServerConf, client s
 		fmt.Printf("proxy socks5 listening on %s via %s (relay %s)\n", st.Socks, st.ClientID, st.Relay)
 	}
 	for _, m := range st.Maps {
-		fmt.Printf("proxy forward %s -> %s via %s (relay %s)\n", m.Listen, m.Target, st.ClientID, st.Relay)
+		fmt.Printf("proxy forward %s %s -> %s via %s (relay %s)\n",
+			strings.ToUpper(proxyMapProto(m)), m.Listen, m.Target, st.ClientID, st.Relay)
 	}
 	<-ctx.Done()
 	r.Stop()

@@ -461,27 +461,33 @@
     $('#proxyAutoStart').checked = !!cfg.auto_start;
     renderProxyMapRows(cfg.maps || []);
   }
-  function addProxyMapRow(listen, target) {
+  function addProxyMapRow(proto, listen, target) {
     const row = document.createElement('div');
     row.className = 'proxy-map-row';
-    row.innerHTML = `<input class="input mono" data-pmap-listen placeholder="127.0.0.1:1022" value="${esc(listen)}">
+    row.innerHTML = `<select class="select sm" data-pmap-proto>
+        <option value="tcp">TCP</option>
+        <option value="udp">UDP</option>
+      </select>
+      <input class="input mono" data-pmap-listen placeholder="127.0.0.1:1022" value="${esc(listen)}">
       <span class="proxy-arrow">-></span>
       <input class="input mono" data-pmap-target placeholder="127.0.0.1:22" value="${esc(target)}">
       <button class="icon-btn" data-pmap-remove title="Remove forward">×</button>`;
+    row.querySelector('[data-pmap-proto]').value = proto === 'udp' ? 'udp' : 'tcp';
     row.querySelector('[data-pmap-remove]').onclick = () => {
       row.remove();
-      if (!$('#proxyMapRows').children.length) addProxyMapRow('', '');
+      if (!$('#proxyMapRows').children.length) addProxyMapRow('tcp', '', '');
     };
     $('#proxyMapRows').appendChild(row);
   }
   function renderProxyMapRows(maps) {
     $('#proxyMapRows').innerHTML = '';
-    const list = maps && maps.length ? maps : [{ listen: '', target: '' }];
-    list.forEach((m) => addProxyMapRow(m.listen || '', m.target || ''));
+    const list = maps && maps.length ? maps : [{ proto: 'tcp', listen: '', target: '' }];
+    list.forEach((m) => addProxyMapRow(m.proto || 'tcp', m.listen || '', m.target || ''));
   }
   function collectProxyMaps() {
     const maps = [];
     for (const row of $$('#proxyMapRows .proxy-map-row')) {
+      const proto = row.querySelector('[data-pmap-proto]').value === 'udp' ? 'udp' : 'tcp';
       const listen = row.querySelector('[data-pmap-listen]').value.trim();
       const target = row.querySelector('[data-pmap-target]').value.trim();
       if (!listen && !target) continue;
@@ -489,7 +495,7 @@
         toast('Each forward needs both a listen and a target address', 'err');
         return null;
       }
-      maps.push({ listen, target });
+      maps.push({ proto, listen, target });
     }
     return maps;
   }
@@ -500,7 +506,7 @@
     if (running) {
       const lines = [];
       if (kind === 'socks' && st.socks) lines.push('SOCKS5 ' + st.socks);
-      if (kind === 'forward') (st.maps || []).forEach((m) => lines.push(`${m.listen} -> ${m.target}`));
+      if (kind === 'forward') (st.maps || []).forEach((m) => lines.push(`[${(m.proto || 'tcp').toUpperCase()}] ${m.listen} -> ${m.target}`));
       text = `Running · ${st.active_conns || 0} connection(s)`;
       if (st.relay) text += ` · relay ${st.relay}`;
       if (lines.length) text += '\n' + lines.join('\n');
@@ -588,7 +594,7 @@
       toast('Cannot stop forwards: ' + e.message, 'err');
     }
   }
-  $('#proxyAddMapBtn').onclick = () => addProxyMapRow('', '');
+  $('#proxyAddMapBtn').onclick = () => addProxyMapRow('tcp', '', '');
   $('#proxySaveBtn').onclick = () => saveProxySettings(false);
   $('#proxySocksStartBtn').onclick = startSocks;
   $('#proxySocksStopBtn').onclick = stopSocks;

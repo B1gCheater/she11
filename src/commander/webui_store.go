@@ -245,6 +245,14 @@ func normalizeWebUIData(d WebUIData) WebUIData {
 	if d.Proxies == nil {
 		d.Proxies = map[string]WebUIProxy{}
 	}
+	for clientID, proxy := range d.Proxies {
+		for i := range proxy.Maps {
+			if proxy.Maps[i].Proto == "" {
+				proxy.Maps[i].Proto = "tcp"
+			}
+		}
+		d.Proxies[clientID] = proxy
+	}
 	for i := range d.Servers {
 		if d.Servers[i].ID == "" {
 			d.Servers[i].ID = fmt.Sprintf("srv-%d", i+1)
@@ -325,6 +333,11 @@ func (s *WebUIStore) SetProxy(clientID string, cfg WebUIProxy) error {
 	for i := range cfg.Maps {
 		cfg.Maps[i].Listen = strings.TrimSpace(cfg.Maps[i].Listen)
 		cfg.Maps[i].Target = strings.TrimSpace(cfg.Maps[i].Target)
+		proto, err := normalizeProxyProto(cfg.Maps[i].Proto)
+		if err != nil {
+			return err
+		}
+		cfg.Maps[i].Proto = proto
 	}
 	if err := validateWebUIProxy(cfg); err != nil {
 		return err
@@ -350,16 +363,21 @@ func validateWebUIProxy(cfg WebUIProxy) error {
 	}
 	seen := map[string]bool{}
 	for _, m := range cfg.Maps {
+		proto, err := normalizeProxyProto(m.Proto)
+		if err != nil {
+			return err
+		}
 		if err := validateListenAddr(m.Listen); err != nil {
-			return fmt.Errorf("forward listen %q: %w", m.Listen, err)
+			return fmt.Errorf("%s forward listen %q: %w", proto, m.Listen, err)
 		}
 		if err := validateTargetAddr(m.Target); err != nil {
-			return fmt.Errorf("forward target %q: %w", m.Target, err)
+			return fmt.Errorf("%s forward target %q: %w", proto, m.Target, err)
 		}
-		if seen[m.Listen] {
-			return fmt.Errorf("duplicate forward listen address %s", m.Listen)
+		key := proto + "|" + m.Listen
+		if seen[key] {
+			return fmt.Errorf("duplicate %s forward listen address %s", proto, m.Listen)
 		}
-		seen[m.Listen] = true
+		seen[key] = true
 	}
 	if cfg.AutoStart && cfg.Socks == "" && len(cfg.Maps) == 0 {
 		return fmt.Errorf("auto-start requires a listener")

@@ -269,15 +269,18 @@ func TestWebUIStoreProxyConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := WebUIProxy{
-		Socks:     "127.0.0.1:1080",
-		Maps:      []ProxyMap{{Listen: "127.0.0.1:1022", Target: "127.0.0.1:22"}},
+		Socks: "127.0.0.1:1080",
+		Maps: []ProxyMap{
+			{Listen: "127.0.0.1:1022", Target: "127.0.0.1:22", Proto: "tcp"},
+			{Listen: "127.0.0.1:5353", Target: "127.0.0.1:53", Proto: "udp"},
+		},
 		AutoStart: true,
 	}
 	if err := s.SetProxy("client1", cfg); err != nil {
 		t.Fatal(err)
 	}
 	got := s.Proxy("client1")
-	if got.Socks != cfg.Socks || len(got.Maps) != 1 || got.Maps[0] != cfg.Maps[0] || !got.AutoStart {
+	if got.Socks != cfg.Socks || len(got.Maps) != 2 || got.Maps[0] != cfg.Maps[0] || got.Maps[1] != cfg.Maps[1] || !got.AutoStart {
 		t.Fatalf("proxy config lost: %+v", got)
 	}
 	if err := s.SetProxy("client1", WebUIProxy{Socks: "nonsense"}); err == nil {
