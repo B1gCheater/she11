@@ -199,8 +199,6 @@
       const r = await post('/api/servers/probe');
       probeRows = r.servers || [];
       probeRows.forEach(applyProbeRow);
-      $('#topRelayText').textContent = `${r.reachable}/${r.total} relays online`;
-      $('#topRelayPill').className = 'pill ' + (r.reachable ? 'green' : 'red');
       toast(`Probe finished: ${r.reachable}/${r.total} reachable`, r.reachable ? 'ok' : 'err');
     } catch (e) { toast(e.message, 'err'); }
   };
@@ -1488,13 +1486,6 @@
       await applyTerminalFont($('#cfgTermFont').value);
     } catch (e) { toast(e.message, 'err'); }
   };
-  $('#themeBtn').onclick = () => {
-    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-    document.documentElement.dataset.theme = next;
-    $('#cfgTheme').value = next;
-    if (next === 'light') { try { sendResize(termSessions.get(activeTermKey)); } catch (_) {} }
-  };
-
   /* ---------- init ---------- */
   async function init() {
     const m = location.pathname.match(/^\/client\/([^/]+)/);

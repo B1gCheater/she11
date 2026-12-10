@@ -115,12 +115,6 @@ code { font-family: var(--mono); font-size: 11.5px; background: var(--bg-elevate
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; flex-shrink: 0; }
 .dot.green { color: var(--green); }
 .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
-.topbar { height: 52px; min-height: 52px; background: var(--bg-panel); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; padding: 0 16px; gap: 12px; }
-.open-tabs { display: flex; align-items: center; gap: 6px; overflow-x: auto; min-width: 0; flex: 1; }
-.win-tab { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-2); font-size: 12px; font-weight: 500; white-space: nowrap; transition: all .15s; }
-.win-tab:hover { color: var(--text-1); border-color: var(--border-strong); }
-.win-tab.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--text-1); }
-.topbar-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 12px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-1); font-size: 12px; font-weight: 500; transition: all .15s; white-space: nowrap; }
 .btn:hover { background: var(--bg-hover); border-color: var(--border-strong); }
 .btn.primary { background: var(--accent); color: #06131f; border-color: transparent; font-weight: 600; }
@@ -132,11 +126,6 @@ html[data-theme="light"] .btn.primary:hover { background: var(--accent-soft); fi
 .input, .select { padding: 7px 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg-input); font-size: 12.5px; }
 .input:focus, .select:focus { border-color: var(--accent-border); }
 .mono { font-family: var(--mono); }
-.pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 500; border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-2); }
-.pill.green { background: var(--green-soft); color: var(--green); border-color: rgba(16,185,129,0.28); }
-.pill.amber { background: var(--amber-soft); color: var(--amber); border-color: rgba(245,158,11,0.28); }
-.pill.red { background: var(--red-soft); color: var(--red); border-color: rgba(244,63,94,0.28); }
-.pill.accent { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
 .view { display: none; flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px; }
 .view.active { display: flex; flex-direction: column; gap: 16px; }
 .view.flush { padding: 0; overflow: hidden; }
