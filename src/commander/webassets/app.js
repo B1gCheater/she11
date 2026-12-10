@@ -247,7 +247,7 @@
           <td class="mono">${esc(shortUser(c.username) || '-')}</td>
           <td class="mono">${esc(c.observed_addr || '-')}</td>
           <td><span class="tag">${esc(c.via || '-')}</span></td>
-          <td><span class="status ${c.online ? '' : 'off'}"><span class="dot"></span>${c.online ? 'Online' : 'Remembered'}</span></td>
+          <td><span class="status ${c.online ? '' : 'off'}"><span class="dot"></span>${c.online ? 'Online' : 'Offline'}</span></td>
           <td><div class="row-actions">
             <button class="btn primary sm" data-focus="${esc(c.id)}" ${c.online ? '' : 'disabled'}>Open session</button>
           </div></td>
