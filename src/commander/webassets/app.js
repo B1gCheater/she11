@@ -356,10 +356,10 @@
     focusID = id;
     if (!openClientIds.includes(id)) openClientIds.push(id);
     $('#focusAliasTitle').textContent = displayName(c);
-    renderDrawer(c);
+    renderInfo(c);
     renderQuickFocus();
     goView('focus');
-    renderTermTabs();
+    renderTermRail();
     if (![...termSessions.values()].some((s) => s.cid === id)) createTermSession(c);
     else activateLatestSession(id);
     ensureFileTab(id);
@@ -367,26 +367,30 @@
   }
 
   function setFocusMode(mode) {
-    if (mode !== 'terminal' && mode !== 'files') mode = 'terminal';
+    if (mode !== 'terminal' && mode !== 'files' && mode !== 'info') mode = 'terminal';
     focusMode = mode;
     $$('#focusModeSwitch button').forEach((b) => b.classList.toggle('active', b.dataset.fmode === mode));
     $$('.focus-pane').forEach((p) => p.classList.remove('active'));
     $(`.focus-pane[data-fpane="${mode}"]`).classList.add('active');
-    setTimeout(fitActiveTerm, 60);
+    $$('.rail-title').forEach((el) => {
+      const g = el.dataset.railgroup;
+      el.classList.toggle('active', mode === 'terminal' ? g === 'terminal' : mode === 'files' && (g === 'files' || g === 'editor'));
+    });
+    if (mode !== 'info') setTimeout(fitActiveTerm, 60);
   }
   $$('#focusModeSwitch button').forEach((b) => (b.onclick = () => setFocusMode(b.dataset.fmode)));
 
-  function renderDrawer(c) {
-    $('#drawerAliasInput').value = c.alias || '';
-    $('#drawerTagsInput').value = (c.tags || []).join(', ');
-    $('#saveDrawerMetaBtn').onclick = async () => {
+  function renderInfo(c) {
+    $('#infoAliasInput').value = c.alias || '';
+    $('#infoTagsInput').value = (c.tags || []).join(', ');
+    $('#saveInfoMetaBtn').onclick = async () => {
       try {
         await put('/api/clients/' + c.id + '/meta', {
-          alias: $('#drawerAliasInput').value.trim(),
-          tags: $('#drawerTagsInput').value.split(',').map((x) => x.trim()).filter(Boolean),
+          alias: $('#infoAliasInput').value.trim(),
+          tags: $('#infoTagsInput').value.split(',').map((x) => x.trim()).filter(Boolean),
         });
         await loadState(); await loadClients();
-        const nc = clientByID(c.id); if (nc) { $('#focusAliasTitle').textContent = displayName(nc); renderDrawer(nc); }
+        const nc = clientByID(c.id); if (nc) { $('#focusAliasTitle').textContent = displayName(nc); renderInfo(nc); }
         toast('Node info saved', 'ok');
       } catch (e) { toast(e.message, 'err'); }
     };
@@ -395,9 +399,24 @@
       ['User', c.username || '-'], ['Address', c.observed_addr || '-'], ['Relay', c.via || '-'],
       ['Sessions', (c.active_sessions || 0) + ' / ' + (c.max_shell || '∞')], ['Last seen', c.last_seen || '-'],
     ];
-    $('#drawerMetaKV').innerHTML = kv.map(([k, v]) => `<span class="k">${esc(k)}</span><span class="v">${esc(v)}</span>`).join('');
+    $('#infoMetaKV').innerHTML = kv.map(([k, v]) => `<span class="k">${esc(k)}</span><span class="v">${esc(v)}</span>`).join('');
   }
-  $('#toggleFocusDrawerBtn').onclick = () => $('#focusDrawer').classList.toggle('hidden');
+  function toggleSessionRail() {
+    $('#sessionRail').classList.toggle('collapsed');
+    setTimeout(fitActiveTerm, 220);
+  }
+  $('#toggleSessionRailBtn').onclick = toggleSessionRail;
+  // In the collapsed rail only the group icons are visible; clicking one
+  // expands the rail and switches to the matching pane.
+  $$('.rail-title').forEach((el) => (el.onclick = () => {
+    if ($('#sessionRail').classList.contains('collapsed')) toggleSessionRail();
+    const group = el.dataset.railgroup;
+    if (group === 'editor') {
+      const edits = fileTabsFor(focusID).filter((t) => t.kind === 'edit');
+      if (edits.length) { setFocusMode('files'); activateFileTab(edits[edits.length - 1].key); return; }
+    }
+    setFocusMode(group === 'terminal' ? 'terminal' : 'files');
+  }));
 
   /* ---------- terminal sessions ---------- */
   const termSessions = new Map(); // key -> {cid, shell, term, fit, ws, el, key}
@@ -518,6 +537,11 @@
   function createTermSession(c) {
     if (!c) return null;
     const key = `t${++termSeq}`;
+    // Display numbers are per client and stable: closing #2 does not turn
+    // #3 into #2, and a new client still starts at #1.
+    const seq = [...termSessions.values()]
+      .filter((s) => s.cid === c.id)
+      .reduce((max, s) => Math.max(max, s.seq || 0), 0) + 1;
     const el = document.createElement('div');
     el.className = 'term-instance';
     $('#terminalHost').appendChild(el);
@@ -540,7 +564,7 @@
     const fit = FA ? new FA() : null;
     if (fit) term.loadAddon(fit);
 
-    const sess = { key, cid: c.id, term, fit, el, ws: null, shell: $('#focusShellSelect').value || '', fontPct: inheritPct, closedByUser: false, disposed: false };
+    const sess = { key, seq, cid: c.id, term, fit, el, ws: null, shell: $('#focusShellSelect').value || '', fontPct: inheritPct, closedByUser: false, disposed: false };
     termSessions.set(key, sess);
     // Re-measure once the webfont lands; a fresh page may open the terminal
     // before the face has been downloaded.
@@ -556,7 +580,7 @@
       if (sess.ws && sess.ws.readyState === WebSocket.OPEN) sess.ws.send(new TextEncoder().encode(data));
     });
     connectTermSession(sess);
-    renderTermTabs();
+    renderTermRail();
     activateTermSession(key);
     return sess;
   }
@@ -636,7 +660,7 @@
     termSessions.forEach((s) => s.el.classList.toggle('active', s.key === key));
     sess.el.classList.add('active');
     $('#termEmpty').style.display = 'none';
-    renderTermTabs();
+    renderTermRail();
     syncZoomInput();
     setTimeout(() => { sendResize(sess); sess.term.focus(); }, 30);
   }
@@ -660,15 +684,23 @@
       if (list.length) activateTermSession(list[list.length - 1].key);
       else { $('#termEmpty').style.display = ''; $('#focusTermInfo').textContent = 'Disconnected'; syncZoomInput(); }
     }
-    if (!silent) renderTermTabs();
+    if (!silent) renderTermRail();
   }
-  function renderTermTabs() {
+  function renderTermRail() {
     const list = [...termSessions.values()].filter((s) => s.cid === focusID);
-    $('#focusTermTabs').innerHTML = list.map((s, i) => `<span class="term-tab ${s.key === activeTermKey ? 'active' : ''}" data-termtab="${s.key}">
-      ${esc(s.shell || 'default')} #${i + 1}<span class="x" data-termclose="${s.key}">×</span></span>`).join('') || '<span class="term-tab">No sessions</span>';
-    $$('[data-termtab]').forEach((el) => (el.onclick = () => activateTermSession(el.dataset.termtab)));
-    $$('[data-termclose]').forEach((el) => (el.onclick = (ev) => { ev.stopPropagation(); closeTermSession(el.dataset.termclose); }));
+    $('#railTermCount').textContent = list.length;
+    $('#railTerminals').innerHTML = list.map((s) => `
+      <div class="rail-item ${s.key === activeTermKey ? 'active' : ''}" data-railterm="${s.key}" title="${esc(s.shell || 'default')}">
+        <span class="rail-label">${esc(s.shell || 'default')} #${s.seq}</span>
+        <span class="x" data-railtermclose="${s.key}">×</span>
+      </div>`).join('') || '<div class="rail-empty">No terminals</div>';
+    $$('[data-railterm]').forEach((el) => (el.onclick = () => {
+      setFocusMode('terminal');
+      activateTermSession(el.dataset.railterm);
+    }));
+    $$('[data-railtermclose]').forEach((el) => (el.onclick = (ev) => { ev.stopPropagation(); closeTermSession(el.dataset.railtermclose); }));
     renderShellSelect();
+    updateRailTitles();
   }
   function fitActiveTerm() {
     const sess = termSessions.get(activeTermKey);
@@ -689,18 +721,40 @@
     const parts = String(p || '/').split(/[\\/]/).filter(Boolean);
     return parts.length ? parts[parts.length - 1] : '/';
   }
-  function renderFileTabs() {
+  function updateRailTitles() {
+    const counts = {
+      terminal: $('#railTermCount').textContent,
+      files: $('#railFileCount').textContent,
+      editor: $('#railEditCount').textContent,
+    };
+    $$('.rail-title').forEach((el) => {
+      const name = el.querySelector('.rail-title-text').textContent;
+      el.title = `${name} (${counts[el.dataset.railgroup] || 0})`;
+    });
+  }
+  function renderFileRail() {
     const list = fileTabsFor(focusID);
-    $('#fileTabs').innerHTML = list.map((t) => {
+    const browse = list.filter((t) => t.kind !== 'edit');
+    const edits = list.filter((t) => t.kind === 'edit');
+    $('#railFileCount').textContent = browse.length;
+    $('#railEditCount').textContent = edits.length;
+    const item = (t) => {
       const dirty = t.kind === 'edit' && t.dirty && t.dirty.size ? '<span class="tab-dot" title="Unsaved changes">●</span>' : '';
-      const icon = t.kind === 'edit' ? '✎ ' : '';
       const label = t.path === PC_ROOT ? 'This PC' : fileBaseName(t.path);
       const tip = t.path === PC_ROOT ? 'This PC' : t.path;
-      return `<span class="term-tab ${t.key === activeFileKey ? 'active' : ''}" data-ftab="${t.key}" title="${esc(tip)}">
-      ${icon}${esc(label)} #${t.seq}${dirty}<span class="x" data-fclose="${t.key}">×</span></span>`;
-    }).join('') || '<span class="term-tab">No tabs</span>';
-    $$('[data-ftab]').forEach((el) => (el.onclick = () => activateFileTab(el.dataset.ftab)));
-    $$('[data-fclose]').forEach((el) => (el.onclick = (ev) => { ev.stopPropagation(); closeFileTab(el.dataset.fclose); }));
+      return `<div class="rail-item ${t.key === activeFileKey ? 'active' : ''}" data-railfile="${t.key}" title="${esc(tip)}">
+        <span class="rail-label">${t.kind === 'edit' ? '✎ ' : ''}${esc(label)} #${t.seq}${dirty}</span>
+        <span class="x" data-railfileclose="${t.key}">×</span>
+      </div>`;
+    };
+    $('#railFiles').innerHTML = browse.map(item).join('') || '<div class="rail-empty">No file tabs</div>';
+    $('#railEditors').innerHTML = edits.map(item).join('') || '<div class="rail-empty">No editors</div>';
+    $$('[data-railfile]').forEach((el) => (el.onclick = () => {
+      setFocusMode('files');
+      activateFileTab(el.dataset.railfile);
+    }));
+    $$('[data-railfileclose]').forEach((el) => (el.onclick = (ev) => { ev.stopPropagation(); closeFileTab(el.dataset.railfileclose); }));
+    updateRailTitles();
   }
   function showEditorPane(on) {
     $('#filesBrowse').classList.toggle('hidden', on);
@@ -712,7 +766,7 @@
     const tab = fileTabs.get(key);
     if (!tab) return;
     activeFileKey = key;
-    renderFileTabs();
+    renderFileRail();
     if (tab.kind === 'edit') {
       showEditorPane(true);
       activateEditorView(tab);
@@ -741,7 +795,7 @@
       if (list.length) activateFileTab(list[list.length - 1].key);
       else createFileTab(focusID, defaultBrowsePath(focusID));
     } else {
-      renderFileTabs();
+      renderFileRail();
     }
   }
   function ensureFileTab(cid) {
@@ -766,7 +820,7 @@
     const cur = tab.path;
     const reqKey = tab.key;
     const pc = cur === PC_ROOT;
-    renderFileTabs();
+    renderFileRail();
     setPcMode(pc);
 
     let crumbs = [];
@@ -960,7 +1014,7 @@
     tab.lang = getLangChoice(tab);
     fileTabs.set(key, tab);
     activateFileTab(key);
-    renderFileTabs();
+    renderFileRail();
     await stageEditorTab(tab);
   }
 
@@ -1068,7 +1122,7 @@
     if (text === tab.loaded.text) tab.dirty.delete(tab.page);
     else tab.dirty.set(tab.page, text);
     const has = tab.dirty.size > 0;
-    if (had !== has) renderFileTabs();
+    if (had !== has) renderFileRail();
     renderEditorChrome(tab);
   }
 
@@ -1103,7 +1157,7 @@
       tab.dirty.clear();
       // Keep the (now-correct-for-current-page) bounds; pages are re-fetched
       // with fresh bounds whenever they are visited again.
-      renderFileTabs();
+      renderFileRail();
       toast('Saved to ' + tab.path, 'ok');
       await refreshPageBounds(tab);
     } catch (e) {
@@ -1147,7 +1201,7 @@
       tab.dirty.clear();
       tab.bounds.clear();
       tab.detectedDone = false;
-      renderFileTabs();
+      renderFileRail();
       await loadEditorPage(tab, 0);
       toast('Reloaded ' + tab.path, 'ok');
     } catch (e) {
