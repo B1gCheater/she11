@@ -801,8 +801,8 @@ func (c *Commander) openSession(lc *liveConn, o proto.Open) (transport.Stream, s
 // transfers need the resolved kind/size that the client reports in
 // session_accept; terminal sessions simply ignore the extra fields.
 func (c *Commander) openSessionResult(lc *liveConn, o proto.Open) (transport.Stream, *proto.OpenResult, error) {
-	// Each session uses its own commander connection. Accept exactly one
-	// paired stream and let cancellation close any stream that arrives late.
+	// Accept in parallel with OPEN: the relay can open a data stream before
+	// it has a result from the client.
 	streamCh := make(chan struct {
 		sid string
 		stm transport.Stream
@@ -858,6 +858,20 @@ func (c *Commander) openSessionResult(lc *liveConn, o proto.Open) (transport.Str
 		return nil, nil, submittedOpen(fmt.Errorf("invalid open_result: %w", err))
 	}
 	if !res.OK {
+		if res.Code == proto.CodeConnectFailed {
+			// The relay allocates and sends the paired stream before asking
+			// the client to dial. Drain that stream before reusing the relay
+			// connection; otherwise the next OPEN can accept the stale stream.
+			select {
+			case p := <-streamCh:
+				if p.err != nil {
+					return nil, nil, submittedOpen(fmt.Errorf("drain rejected proxy stream: %w", p.err))
+				}
+				_ = p.stm.Close()
+			case <-ctx.Done():
+				return nil, nil, submittedOpen(fmt.Errorf("drain rejected proxy stream: %w", ctx.Err()))
+			}
+		}
 		// A clean protocol rejection means nothing was started.
 		return nil, nil, &openError{code: res.Code, reason: res.Reason}
 	}

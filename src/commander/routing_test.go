@@ -53,6 +53,7 @@ type testRelay struct {
 	infoMode  string
 	hangHello bool
 	holdExec  bool
+	proxyOpen func(transport.Conn, *frame.Control, proto.Open)
 	// closeData closes the data stream after the first output without sending
 	// EXIT, simulating a relay/client that vanished mid-session.
 	closeData bool
@@ -158,6 +159,14 @@ func startTestRelayAt(t *testing.T, serverTLS *tls.Config, name string, behavior
 						}
 					case proto.TOpen:
 						behavior.opens.Add(1)
+						if behavior.proxyOpen != nil {
+							o, err := proto.Decode[proto.Open](env)
+							if err != nil {
+								return
+							}
+							behavior.proxyOpen(conn, ctl, o)
+							continue
+						}
 						if !behavior.holdExec {
 							_ = ctl.Send(proto.TOpenResult, proto.OpenResult{Code: proto.CodeClientDenied, Reason: "test rejection"})
 							continue

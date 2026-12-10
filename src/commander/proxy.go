@@ -216,6 +216,12 @@ func (p *proxySession) open(ctx context.Context, mode, target string) (transport
 		if err == nil {
 			return stm, nil
 		}
+		var rejected *openError
+		if errors.As(err, &rejected) && rejected.code == proto.CodeConnectFailed {
+			// A target dial failure is scoped to this OPEN. Existing data
+			// streams still belong to the healthy relay connection.
+			return nil, err
+		}
 		lastErr = err
 		p.dropLocked()
 		if !proxyRetryable(err) {

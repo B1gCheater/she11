@@ -5,76 +5,105 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"she11/src/shared/proto"
 	"she11/src/shared/proxyproto"
 	"she11/src/shared/socks5"
+	"she11/src/shared/transport"
 )
 
-// serveUDP forwards one local UDP port to a fixed target on the client. The
-// wire format is the same SOCKS5 UDP datagram used by UDP ASSOCIATE, so the
-// client needs no extra mode. Responses are sent to the source of the most
-// recent inbound datagram (a static UDP forward normally has one).
+const (
+	staticUDPMaxPeers = 64
+	staticUDPQueue    = 16
+	staticUDPIdle     = time.Minute
+	staticUDPWrite    = 10 * time.Second
+)
+
+// serveUDP forwards each local endpoint through a separate association. Each
+// association has its own remote UDP socket, so replies need no request IDs or
+// application-specific parsing, even when they arrive out of order.
 func (s *proxyServer) serveUDP(ctx context.Context, conn *net.UDPConn, m ProxyMap) {
+	s.serveUDPWithOpen(ctx, conn, m, func(ctx context.Context) (transport.Stream, error) {
+		return s.sess.open(ctx, proto.ModeUDP, "")
+	})
+}
+
+func (s *proxyServer) serveUDPWithOpen(ctx context.Context, conn *net.UDPConn, m ProxyMap, open func(context.Context) (transport.Stream, error)) {
+	defer conn.Close()
 	hdr, err := udpHeaderForTarget(m.Target)
 	if err != nil {
 		log.Printf("proxy udp forward %s: %v", m.Listen, err)
-		_ = conn.Close()
 		return
 	}
-	stm, err := s.sess.open(ctx, proto.ModeUDP, "")
-	if err != nil {
-		log.Printf("proxy udp forward %s: %v", m.Listen, err)
-		_ = conn.Close()
-		return
-	}
-	defer stm.Close()
-	s.active.Add(1)
-	defer s.active.Add(-1)
-
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go func() {
-		<-runCtx.Done()
-		_ = conn.Close()
-		_ = stm.Close()
-	}()
-
-	var writeMu sync.Mutex
-	var srcMu sync.Mutex
-	var src *net.UDPAddr
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	var wg sync.WaitGroup
-	wg.Add(2)
-
-	go func() {
-		defer wg.Done()
-		defer cancel()
-		buf := make([]byte, 65535)
-		for {
-			n, addr, err := conn.ReadFromUDP(buf)
-			if err != nil {
-				return
-			}
-			srcMu.Lock()
-			src = addr
-			srcMu.Unlock()
-			frame := socks5.AppendUDPHeader(make([]byte, 0, 3+len(hdr.HeaderBytes())+n), hdr)
-			frame = append(frame, buf[:n]...)
-			writeMu.Lock()
-			werr := proxyproto.WriteFrame(stm, frame)
-			writeMu.Unlock()
-			if werr != nil {
-				return
-			}
-		}
+	defer func() {
+		cancel()
+		stop()
+		_ = conn.Close()
+		wg.Wait()
 	}()
+	idle := s.idle
+	if idle <= 0 {
+		idle = staticUDPIdle
+	}
 
+	var mu sync.Mutex
+	peers := make(map[netip.AddrPort]chan []byte)
+	header := socks5.AppendUDPHeader(nil, hdr)
+	buf := make([]byte, 65535)
+	for {
+		n, addr, err := conn.ReadFromUDPAddrPort(buf)
+		if err != nil || ctx.Err() != nil {
+			return
+		}
+		addr = netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())
+		mu.Lock()
+		queue := peers[addr]
+		if queue == nil && len(peers) < staticUDPMaxPeers && s.acquire() {
+			queue = make(chan []byte, staticUDPQueue)
+			peers[addr] = queue
+			s.active.Add(1)
+			wg.Go(func() {
+				defer func() {
+					mu.Lock()
+					delete(peers, addr)
+					s.active.Add(-1)
+					s.release()
+					mu.Unlock()
+				}()
+				if ctx.Err() != nil {
+					return
+				}
+				stm, err := open(ctx)
+				if err != nil {
+					log.Printf("proxy udp forward %s: %v", m.Listen, err)
+					return
+				}
+				forwardUDPFlow(ctx, conn, addr, stm, queue, idle)
+			})
+		}
+		if queue != nil && len(queue) < cap(queue) {
+			packet := make([]byte, len(header)+n)
+			copy(packet, header)
+			copy(packet[len(header):], buf[:n])
+			queue <- packet
+		}
+		mu.Unlock()
+	}
+}
+
+func forwardUDPFlow(ctx context.Context, conn *net.UDPConn, addr netip.AddrPort, stm transport.Stream, queue <-chan []byte, idle time.Duration) {
+	replies := make(chan struct{}, 1)
+	readDone := make(chan struct{})
 	go func() {
-		defer wg.Done()
-		defer cancel()
+		defer close(readDone)
 		for {
 			b, err := proxyproto.ReadFrame(stm)
 			if err != nil {
@@ -84,16 +113,50 @@ func (s *proxyServer) serveUDP(ctx context.Context, conn *net.UDPConn, m ProxyMa
 			if err != nil {
 				continue
 			}
-			srcMu.Lock()
-			addr := src
-			srcMu.Unlock()
-			if addr == nil {
-				continue
+			if _, err := conn.WriteToUDPAddrPort(b[h.DataOffset:], addr); err != nil {
+				return
 			}
-			_, _ = conn.WriteToUDP(b[h.DataOffset:], addr)
+			select {
+			case replies <- struct{}{}:
+			default:
+			}
 		}
 	}()
-	wg.Wait()
+	interrupt := func() {
+		_ = setReadDeadline(stm, time.Now())
+		if d, ok := stm.(interface{ SetWriteDeadline(time.Time) error }); ok {
+			_ = d.SetWriteDeadline(time.Now())
+		}
+	}
+	stop := context.AfterFunc(ctx, interrupt)
+	defer func() {
+		stop()
+		interrupt()
+		_ = stm.Close()
+		<-readDone
+	}()
+	timer := time.NewTimer(idle)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-readDone:
+			return
+		case <-timer.C:
+			return
+		case <-replies:
+			timer.Reset(idle)
+		case b := <-queue:
+			if d, ok := stm.(interface{ SetWriteDeadline(time.Time) error }); ok {
+				_ = d.SetWriteDeadline(time.Now().Add(staticUDPWrite))
+			}
+			if ctx.Err() != nil || proxyproto.WriteFrame(stm, b) != nil {
+				return
+			}
+			timer.Reset(idle)
+		}
+	}
 }
 
 func udpHeaderForTarget(target string) (socks5.UDPHeader, error) {

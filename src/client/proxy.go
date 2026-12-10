@@ -236,6 +236,7 @@ func (c *Client) dialProxyUDP(ctx context.Context, target string) (*net.UDPConn,
 
 func (c *Client) readUDPFlow(ctx context.Context, stm transport.Stream, writeMu *sync.Mutex, f *udpFlow, key string, remove func(string, *udpFlow)) {
 	defer remove(key, f)
+	defer f.conn.Close()
 	buf := make([]byte, 65535)
 	for {
 		n, err := f.conn.Read(buf)

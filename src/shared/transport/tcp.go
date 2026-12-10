@@ -38,26 +38,11 @@ func (c *tcpConn) OpenStream() (Stream, error) {
 }
 
 func (c *tcpConn) AcceptStream(ctx context.Context) (Stream, error) {
-	type res struct {
-		s   Stream
-		err error
+	s, err := c.sess.AcceptStreamWithContext(ctx)
+	if err != nil || s == nil {
+		return nil, err
 	}
-	ch := make(chan res, 1)
-	go func() {
-		s, err := c.sess.AcceptStream()
-		ch <- res{s, err}
-	}()
-	select {
-	case r := <-ch:
-		if r.err != nil || r.s == nil {
-			return nil, r.err
-		}
-		return r.s, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-c.ctx.Done():
-		return nil, c.ctx.Err()
-	}
+	return s, nil
 }
 
 func (c *tcpConn) CloseWithError(code uint64, desc string) error {
