@@ -442,7 +442,7 @@
     try {
       const r = await api('/api/proxies?client_id=' + encodeURIComponent(focusID));
       if (fill) fillProxyForm(r.config || {});
-      renderProxyStatus(r.status || {}, r.config || {});
+      renderProxyStatuses(r.socks, r.forwards);
     } catch (e) {
       toast('Cannot load proxy settings: ' + e.message, 'err');
     }
@@ -450,13 +450,10 @@
   async function refreshProxyStatus() {
     if (!focusID || focusMode !== 'proxy') return;
     const r = await api('/api/proxies?client_id=' + encodeURIComponent(focusID));
-    renderProxyStatus(r.status || {}, r.config || {});
+    renderProxyStatuses(r.socks, r.forwards);
   }
   function fillProxyForm(cfg) {
-    const socks = cfg.socks || '';
-    $('#proxySocksEnable').checked = !!socks;
-    $('#proxySocksListen').value = socks;
-    $('#proxySocksListen').disabled = !socks;
+    $('#proxySocksListen').value = cfg.socks || '';
     $('#proxyAutoStart').checked = !!cfg.auto_start;
     renderProxyMapRows(cfg.maps || []);
   }
@@ -492,18 +489,17 @@
     }
     return maps;
   }
-  function renderProxyStatus(st, cfg) {
-    const el = $('#proxyStatus');
+  function renderProxyKindStatus(el, st, kind) {
     if (!el) return;
     const running = !!(st && st.running);
     let text, cls = 'proxy-status';
     if (running) {
-      const listens = [];
-      if (st.socks) listens.push('SOCKS5 ' + st.socks);
-      (st.maps || []).forEach((m) => listens.push(`${m.listen} -> ${m.target}`));
+      const lines = [];
+      if (kind === 'socks' && st.socks) lines.push('SOCKS5 ' + st.socks);
+      if (kind === 'forward') (st.maps || []).forEach((m) => lines.push(`${m.listen} -> ${m.target}`));
       text = `Running · ${st.active_conns || 0} connection(s)`;
       if (st.relay) text += ` · relay ${st.relay}`;
-      if (listens.length) text += '\n' + listens.join('\n');
+      if (lines.length) text += '\n' + lines.join('\n');
       cls += ' ok';
     } else if (st && st.error) {
       text = 'Error: ' + st.error;
@@ -514,64 +510,89 @@
     }
     el.className = cls;
     el.textContent = text;
-    $('#proxyStartBtn').disabled = running;
-    $('#proxyStopBtn').disabled = !running;
+  }
+  function renderProxyStatuses(socks, forwards) {
+    renderProxyKindStatus($('#proxySocksStatus'), socks, 'socks');
+    renderProxyKindStatus($('#proxyFwdStatus'), forwards, 'forward');
+    $('#proxySocksStartBtn').disabled = !!(socks && socks.running);
+    $('#proxySocksStopBtn').disabled = !(socks && socks.running);
+    $('#proxyFwdStartBtn').disabled = !!(forwards && forwards.running);
+    $('#proxyFwdStopBtn').disabled = !(forwards && forwards.running);
   }
   async function saveProxySettings(silent) {
     if (!focusID) return null;
     const maps = collectProxyMaps();
     if (maps === null) return null;
-    const socks = $('#proxySocksEnable').checked ? $('#proxySocksListen').value.trim() : '';
-    if ($('#proxySocksEnable').checked && !socks) {
-      toast('SOCKS5 listen address is required', 'err');
-      return null;
-    }
+    const socks = $('#proxySocksListen').value.trim();
     try {
       const r = await put('/api/proxies/' + encodeURIComponent(focusID), {
         socks, maps, auto_start: $('#proxyAutoStart').checked,
       });
       if (!silent) toast('Proxy settings saved', 'ok');
       if (r.config) fillProxyForm(r.config);
-      renderProxyStatus(r.status || {}, r.config || { socks, maps });
+      renderProxyStatuses(r.socks, r.forwards);
       return r;
     } catch (e) {
       toast('Cannot save proxy: ' + e.message, 'err');
       return null;
     }
   }
-  async function startProxy() {
+  async function startSocks() {
+    if (!$('#proxySocksListen').value.trim()) { toast('Enter a SOCKS5 listen address', 'err'); return; }
     const saved = await saveProxySettings(true);
     if (!saved) return;
-    if (saved.status && saved.status.running) { toast('Proxy restarted', 'ok'); return; }
+    if (saved.socks && saved.socks.running) { toast('SOCKS5 started', 'ok'); return; }
     try {
-      const r = await post('/api/proxies/' + encodeURIComponent(focusID) + '/start');
-      renderProxyStatus(r.status || {}, saved.config || {});
-      toast('Proxy started', 'ok');
+      await post('/api/proxies/' + encodeURIComponent(focusID) + '/start?kind=socks');
+      await refreshProxyStatus();
+      toast('SOCKS5 started', 'ok');
     } catch (e) {
-      toast('Cannot start proxy: ' + e.message, 'err');
+      toast('Cannot start SOCKS5: ' + e.message, 'err');
       refreshProxyStatus().catch(() => {});
     }
   }
-  async function stopProxy() {
+  async function stopSocks() {
     if (!focusID) return;
     try {
-      const r = await post('/api/proxies/' + encodeURIComponent(focusID) + '/stop');
-      renderProxyStatus(r.status || {}, {});
-      toast('Proxy stopped', 'ok');
+      await post('/api/proxies/' + encodeURIComponent(focusID) + '/stop?kind=socks');
+      await refreshProxyStatus();
+      toast('SOCKS5 stopped', 'ok');
     } catch (e) {
-      toast('Cannot stop proxy: ' + e.message, 'err');
+      toast('Cannot stop SOCKS5: ' + e.message, 'err');
+    }
+  }
+  async function startForwards() {
+    const maps = collectProxyMaps();
+    if (maps === null) return;
+    if (!maps.length) { toast('Add at least one forward', 'err'); return; }
+    const saved = await saveProxySettings(true);
+    if (!saved) return;
+    if (saved.forwards && saved.forwards.running) { toast('Forwards started', 'ok'); return; }
+    try {
+      await post('/api/proxies/' + encodeURIComponent(focusID) + '/start?kind=forward');
+      await refreshProxyStatus();
+      toast('Forwards started', 'ok');
+    } catch (e) {
+      toast('Cannot start forwards: ' + e.message, 'err');
+      refreshProxyStatus().catch(() => {});
+    }
+  }
+  async function stopForwards() {
+    if (!focusID) return;
+    try {
+      await post('/api/proxies/' + encodeURIComponent(focusID) + '/stop?kind=forward');
+      await refreshProxyStatus();
+      toast('Forwards stopped', 'ok');
+    } catch (e) {
+      toast('Cannot stop forwards: ' + e.message, 'err');
     }
   }
   $('#proxyAddMapBtn').onclick = () => addProxyMapRow('', '');
   $('#proxySaveBtn').onclick = () => saveProxySettings(false);
-  $('#proxyStartBtn').onclick = startProxy;
-  $('#proxyStopBtn').onclick = stopProxy;
-  $('#proxySocksEnable').onchange = () => {
-    const on = $('#proxySocksEnable').checked;
-    $('#proxySocksListen').disabled = !on;
-    if (on && !$('#proxySocksListen').value) $('#proxySocksListen').value = '127.0.0.1:1080';
-    if (on) $('#proxySocksListen').focus();
-  };
+  $('#proxySocksStartBtn').onclick = startSocks;
+  $('#proxySocksStopBtn').onclick = stopSocks;
+  $('#proxyFwdStartBtn').onclick = startForwards;
+  $('#proxyFwdStopBtn').onclick = stopForwards;
 
   /* ---------- terminal sessions ---------- */
   const termSessions = new Map(); // key -> {cid, shell, term, fit, ws, el, key}

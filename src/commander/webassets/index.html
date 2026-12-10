@@ -249,23 +249,30 @@
             <div class="focus-info proxy-pane">
               <div class="card">
                 <div class="card-title">SOCKS5</div>
-                <label class="check-line" style="margin-top:0"><input type="checkbox" id="proxySocksEnable"><span>Enable SOCKS5</span></label>
-                <div class="field" style="margin-top:10px"><label>Listen address</label><input class="input mono" id="proxySocksListen" placeholder="127.0.0.1:1080"></div>
-                <div class="proxy-hint">TCP CONNECT and UDP ASSOCIATE. Target DNS is resolved by the client.</div>
+                <div class="proxy-listen-row">
+                  <input class="input mono" id="proxySocksListen" placeholder="127.0.0.1:1080">
+                  <button class="btn primary sm" id="proxySocksStartBtn">Start</button>
+                  <button class="btn sm" id="proxySocksStopBtn">Stop</button>
+                </div>
+                <div class="proxy-hint">Local SOCKS5 listen address. TCP CONNECT and UDP ASSOCIATE; targets resolve on the client.</div>
+                <div class="proxy-status" id="proxySocksStatus">Stopped</div>
               </div>
               <div class="card">
                 <div class="card-title">Port forwards</div>
                 <div id="proxyMapRows"></div>
                 <button class="btn sm" id="proxyAddMapBtn">+ Add forward</button>
+                <div class="head-actions" style="margin-top:12px">
+                  <button class="btn primary" id="proxyFwdStartBtn">Start forwards</button>
+                  <button class="btn" id="proxyFwdStopBtn">Stop forwards</button>
+                </div>
+                <div class="proxy-status" id="proxyFwdStatus">Stopped</div>
               </div>
               <div class="card">
                 <label class="check-line" style="margin-top:0"><input type="checkbox" id="proxyAutoStart"><span>Restore this proxy when the WebUI starts (only if the client is online)</span></label>
                 <div class="head-actions" style="margin-top:12px">
                   <button class="btn primary" id="proxySaveBtn">Save</button>
-                  <button class="btn" id="proxyStartBtn">Start</button>
-                  <button class="btn" id="proxyStopBtn">Stop</button>
                 </div>
-                <div class="proxy-status" id="proxyStatus">Not configured</div>
+                <div class="proxy-hint">Saving restarts listeners that are currently running.</div>
               </div>
             </div>
           </div>
