@@ -54,6 +54,7 @@ const (
 	CodeFileChecksum     = 20
 	CodeFileIsDir        = 21
 	CodeFileIsLink       = 22
+	CodeConnectFailed    = 23 // proxy target could not be dialed
 )
 
 // Session modes. "pty" is an interactive terminal, "exec" is the legacy
@@ -75,6 +76,12 @@ const (
 	ModeFileRename = "file_rename" // rename a path on the client
 	ModeFileCopy   = "file_copy"   // copy a file/tree locally on the client
 	ModeFileMove   = "file_move"   // move a file/tree locally on the client
+
+	// Proxy sessions. ModeTCP connects one target and carries a raw byte
+	// stream. ModeUDP carries a SOCKS5 UDP association as length-prefixed
+	// datagrams over the stream.
+	ModeTCP = "tcp"
+	ModeUDP = "udp_associate"
 )
 
 // Compression modes for file transfer. "none" still uses a tar container for
@@ -113,12 +120,17 @@ const (
 	CapFileOps     = "file_ops"     // file_mkdir / file_rename / file_copy / file_move
 	CapFileRoots   = "file_roots"   // file_roots (drive/root listing)
 
+	// Proxy capabilities.
+	CapTCP = "tcp_proxy"     // mode=tcp with Open.Target
+	CapUDP = "udp_associate" // mode=udp_associate framed SOCKS5 UDP
+
 	// Relay features, advertised in HelloAck.Features. A commander must not
 	// send fields a relay cannot forward: an old relay decodes Open into a
 	// fixed struct and silently drops unknown JSON fields.
 	FeatureRelayCaps  = "relay_caps"
 	FeatureOpenCwdEnv = "relay_open_cwd_env"
 	FeatureFile       = "file_transfer"
+	FeatureProxy      = "proxy" // forwards Open.Target and honours proxy half-close
 )
 
 // Envelope wraps every control frame.
@@ -265,6 +277,10 @@ type Open struct {
 	Offset   int    `json:"offset,omitempty"`    // file_list: first entry index
 	Limit    int    `json:"limit,omitempty"`     // file_list: max entries in one page
 	MaxBytes int64  `json:"max_bytes,omitempty"` // file_read: cap on returned bytes
+
+	// Proxy sessions. Target is host:port; a domain is resolved by the client
+	// with its own DNS so the commander never leaks the lookup.
+	Target string `json:"target,omitempty"`
 }
 
 // OpenResult reports the session setup outcome.
@@ -310,6 +326,9 @@ type OpenSession struct {
 	Offset    int    `json:"offset,omitempty"`
 	Limit     int    `json:"limit,omitempty"`
 	MaxBytes  int64  `json:"max_bytes,omitempty"`
+
+	// Proxy, mirrored from Open.
+	Target string `json:"target,omitempty"`
 }
 
 // SessionAccept confirms a spawned shell (client -> server). For file modes it

@@ -51,6 +51,8 @@ func clientCaps() []string {
 		proto.CapFileDelete,
 		proto.CapFileOps,
 		proto.CapFileRoots,
+		proto.CapTCP,
+		proto.CapUDP,
 	}
 }
 
@@ -577,6 +579,12 @@ func (c *Client) startSession(o proto.OpenSession, stm transport.Stream, ctl *fr
 		return
 	case proto.ModeFileMkdir, proto.ModeFileRename, proto.ModeFileCopy, proto.ModeFileMove:
 		c.runFileOps(o, stm, ctl, state)
+		return
+	case proto.ModeTCP:
+		c.runTCPConnect(o, stm, ctl, state)
+		return
+	case proto.ModeUDP:
+		c.runUDPAssociate(o, stm, ctl, state)
 		return
 	}
 	spec, err := shell.Resolve(o.Shell)

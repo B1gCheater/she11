@@ -25,6 +25,11 @@ const (
 	planeCommander = "commander"
 
 	clientOfflineAfter = 120 * time.Second
+
+	// proxyHalfCloseGrace is how long a proxy session keeps the surviving
+	// direction open after the peer half-closes. Shell sessions still tear
+	// down immediately; this only applies to mode tcp/udp_associate.
+	proxyHalfCloseGrace = 30 * time.Second
 )
 
 type clientHandle struct {
@@ -55,7 +60,10 @@ type relay struct {
 	clientCtl  *frame.Control
 	dump       *DumpWriter
 	shell      string
-	done       chan struct{}
+	// proxy sessions keep the other direction alive after one side
+	// half-closes, so SSH/browser streams are not truncated by the relay.
+	proxy bool
+	done  chan struct{}
 
 	// A session must tell its commander exactly once that it ended, even when
 	// the client disappears without an EXIT frame (connection loss, kill -9).
@@ -272,7 +280,7 @@ func (s *Server) serveClient(conn transport.Conn, ctl *frame.Control, hello prot
 
 	if err := ctl.Send(proto.THelloAck, proto.HelloAck{
 		ServerName: s.cfg.Identity.Name,
-		Features:   []string{proto.FeatureRelayCaps, proto.FeatureOpenCwdEnv, proto.FeatureFile},
+		Features:   []string{proto.FeatureRelayCaps, proto.FeatureOpenCwdEnv, proto.FeatureFile, proto.FeatureProxy},
 	}); err != nil {
 		goto offline
 	}
@@ -486,7 +494,7 @@ func (s *Server) serveCommander(conn transport.Conn, ctl *frame.Control) {
 	cmdr := &commanderHandle{conn: conn, ctl: ctl, observed: conn.RemoteAddr().String()}
 	if err := ctl.Send(proto.THelloAck, proto.HelloAck{
 		ServerName: s.cfg.Identity.Name,
-		Features:   []string{proto.FeatureRelayCaps, proto.FeatureOpenCwdEnv, proto.FeatureFile},
+		Features:   []string{proto.FeatureRelayCaps, proto.FeatureOpenCwdEnv, proto.FeatureFile, proto.FeatureProxy},
 	}); err != nil {
 		return
 	}
@@ -672,7 +680,8 @@ func (s *Server) sendServerInfo(cmdr *commanderHandle) {
 func isFileMode(mode string) bool {
 	switch mode {
 	case proto.ModeFileGet, proto.ModeFilePut,
-		proto.ModeFileStat, proto.ModeFileList, proto.ModeFileRead, proto.ModeFileRoots:
+		proto.ModeFileStat, proto.ModeFileList, proto.ModeFileRead, proto.ModeFileRoots,
+		proto.ModeTCP, proto.ModeUDP:
 		return true
 	}
 	return false
@@ -763,6 +772,7 @@ func (s *Server) handleOpen(cmdr *commanderHandle, o proto.Open) {
 		Offset:    o.Offset,
 		Limit:     o.Limit,
 		MaxBytes:  o.MaxBytes,
+		Target:    o.Target,
 	}); err != nil {
 		clientStm.Close()
 		cmdrStm.Close()
@@ -789,6 +799,7 @@ func (s *Server) handleOpen(cmdr *commanderHandle, o proto.Open) {
 				clientCtl:  ch.ctl,
 				dump:       dump,
 				shell:      o.Shell,
+				proxy:      o.Mode == proto.ModeTCP || o.Mode == proto.ModeUDP,
 				done:       make(chan struct{}),
 				exitCh:     make(chan struct{}),
 			}
@@ -888,6 +899,18 @@ func (r *relay) run(s *Server) {
 		r.clientStm.Close()
 	}()
 	<-done
+	remaining := 1
+	if r.proxy {
+		// A proxy peer may half-close (FIN in one direction) while the
+		// response is still in flight. Let the other copy drain, but bound
+		// the wait so a dead peer cannot pin the session forever.
+		select {
+		case <-done:
+			remaining = 0
+		case <-time.After(proxyHalfCloseGrace):
+			s.log.Printf("relay %s: proxy half-close grace expired", r.sid)
+		}
+	}
 	// Close the commander side first: a write to a dead client's control
 	// stream can take up to the frame deadline and must not delay the
 	// commander's EOF. TClose only asks the shell to stop, so it can run
@@ -899,7 +922,14 @@ func (r *relay) run(s *Server) {
 			_ = r.clientCtl.Send(proto.TClose, proto.CloseMsg{SessionID: r.sid})
 		}()
 	}
-	<-done
+	if remaining > 0 {
+		<-done
+	}
+	if r.proxy {
+		// Proxy sessions never send EXIT; waiting for one would only add noise
+		// to the persistent commander connection.
+		return
+	}
 	// A client that vanished without EXIT (connection loss, kill -9) must not
 	// leave the commander waiting forever. Give a real EXIT a short grace, then
 	// synthesize one so the CLI or MCP call can finish with a definite end.

@@ -56,6 +56,8 @@ subcommands:
   rn       [--overwrite] ID OLD NEW     rename a path on the client
   cp       [--overwrite] ID SRC DST     copy a file/tree locally on the client
   mv       [--overwrite] ID SRC DST     move a file/tree locally on the client
+  proxy socks5|forward ...              route local traffic through a client
+                                        (run "commander proxy -h" for details)
 
 examples:
   commander --check-server
@@ -69,6 +71,9 @@ examples:
 func main() {
 	if name, idx := findTransferSubcommand(os.Args[1:]); name != "" {
 		argv := append(append([]string{}, os.Args[1:1+idx]...), os.Args[2+idx:]...)
+		if name == "proxy" {
+			os.Exit(runProxyCommand(argv))
+		}
 		if name == "rm" {
 			os.Exit(runDeleteCommand(argv))
 		}
@@ -636,7 +641,7 @@ func findTransferSubcommand(args []string) (string, int) {
 		if a == "--" {
 			return "", -1
 		}
-		if a == "download" || a == "upload" || a == "rm" || a == "md" || a == "rn" || a == "cp" || a == "mv" {
+		if a == "download" || a == "upload" || a == "rm" || a == "md" || a == "rn" || a == "cp" || a == "mv" || a == "proxy" {
 			return a, i
 		}
 		if strings.HasPrefix(a, "-") {
